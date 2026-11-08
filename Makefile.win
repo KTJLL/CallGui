@@ -1,32 +1,34 @@
 # Project: call
-CPP      = i686-w64-mingw32-g++
-WINDRES  = i686-w64-mingw32-windres
+CPP      = x86_64-w64-mingw32-g++
+WINDRES  = x86_64-w64-mingw32-windres
 BIN      = call.exe
 
-# make 生成的对象（clean 要删）
+# make 生成的对象
 SRCS     = main.cpp getdata.cpp
 OBJS     = $(SRCS:.cpp=.o)
-
-# 由 .rc 编译出来的对象（clean 可以删，因为能重建）
 RES_OBJS = appres.o
-
 ALL_OBJS = $(OBJS) $(RES_OBJS)
 
-CXXFLAGS = -O0 -finput-charset=utf-8 -fexec-charset=gbk -g
-LIBS     = -lcomctl32 -lgdi32 -lpsapi -static -mconsole
+# 【关键修改 1】加入 -flto 和头文件路径，并将 -O0 改为 -O2 或 -O3
+# 注意：加了 -flto 且用了较高优化级别后，调试体验会变差（变量被优化掉等）
+CXXFLAGS = -Og -g -finput-charset=utf-8 -fexec-charset=gbk -Isubproj/cpueaxh/cpueaxh
+
+# 【关键修改 2】加入 cpueaxh 静态库的链接
+LIBS     = -lcomctl32 -lgdi32 -lpsapi -static -mconsole -Lsubproj/cpueaxh/cpueaxh -lcpueaxh
+
 RM       = rm -f
 
 .PHONY: all clean
 
 all: $(BIN)
 
+# 【关键修改 3】链接命令加入 -flto
 $(BIN): $(ALL_OBJS)
-	$(CPP) $(ALL_OBJS) -o "$(BIN)" $(LIBS)
+	$(CPP) $(ALL_OBJS) -o "$(BIN)" $(LIBS) -flto
 
 %.o: %.cpp
 	$(CPP) -c $< -o $@ $(CXXFLAGS)
 
-# 用 app.rc 生成 appres.o
 appres.o: app.rc app.manifest
 	$(WINDRES) app.rc -o appres.o -O coff
 

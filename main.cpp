@@ -524,7 +524,7 @@ LRESULT CALLBACK WndPageObjectHook(HWND hwnd, UINT Message, WPARAM wParam, LPARA
 	switch (Message) {
 		case WM_NOTIFY: {
 			LPNMHDR pNmh = (LPNMHDR)lParam;
-			if (pNmh->idFrom == 0 && pNmh->code == NM_RCLICK) {
+			if (pNmh->idFrom == ID_PAGE_KERNELHOOK && pNmh->code == NM_RCLICK) {
 				HMENU hMenu = CreatePopupMenu();
 				AppendMenu(hMenu, MF_STRING, MENU_REFRESH, "刷新");
 				AppendMenu(hMenu, MF_SEPARATOR, 0, "");
@@ -540,7 +540,8 @@ LRESULT CALLBACK WndPageObjectHook(HWND hwnd, UINT Message, WPARAM wParam, LPARA
 		case WM_COMMAND: {
 			switch (LOWORD(wParam)) {
 				case MENU_REFRESH: {
-					
+					HWND hObjectHookListView = GetDlgItem(hwnd, ID_OBJECT_HOOK_LISTVIEW);
+					QuerySSSDTFunctions(hObjectHookListView);
 					break;
 				}
 			}
@@ -560,6 +561,7 @@ LRESULT CALLBACK WndPageKernelHookProc(HWND hwnd, UINT Message, WPARAM wParam, L
 			if (pNmh->idFrom == ID_TAB_CONTROL_KERNELHOOK && pNmh->code == TCN_SELCHANGE) {
 				ShowWindow(GetDlgItem(hwnd, ID_PAGE_SSDT), SW_HIDE);
 				ShowWindow(GetDlgItem(hwnd, ID_PAGE_SSSDT), SW_HIDE);
+				ShowWindow(GetDlgItem(hwnd, ID_PAGE_OBJECT_HOOK), SW_HIDE);
 				HWND hwndTab = GetDlgItem(hwnd, ID_TAB_CONTROL_KERNELHOOK);
 
 				int iCurrentPage = (int)SendMessage(hwndTab, TCM_GETCURSEL, 0, 0);
@@ -579,6 +581,7 @@ LRESULT CALLBACK WndPageKernelHookProc(HWND hwnd, UINT Message, WPARAM wParam, L
 						break;
 					case ID_PAGE_OBJECT_HOOK:
 						QueryObjectHook(GetDlgItem(GetDlgItem(hwnd, ID_PAGE_OBJECT_HOOK), ID_OBJECT_HOOK_LISTVIEW));
+						break;
 					default:
 						//TODO
 						break;
@@ -1503,7 +1506,7 @@ bool InitWindow(PMSG msg, HINSTANCE hInstance, time_t startTime, time_t eachTime
 
 	HWND hwndPageProcess = CreateWindowEx(0, WC_STATIC, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
 		  	                              0, 24, 640, 433, mainHwnd, (HMENU)ID_PAGE_PROCESS, hInstance, NULL);
-	SetWindowLong(hwndPageProcess, GWLP_WNDPROC, (LONG_PTR)WndPageProcessProc);
+	SetWindowLongPtr(hwndPageProcess, GWLP_WNDPROC, (LONG_PTR)WndPageProcessProc);
 	
 	// PageProcess create
 	HWND hwndProcessListView = CreateWindowEx(WS_EX_CLIENTEDGE, WC_LISTVIEW, "", WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SHOWSELALWAYS,
@@ -1522,7 +1525,7 @@ bool InitWindow(PMSG msg, HINSTANCE hInstance, time_t startTime, time_t eachTime
 	// PageKernelHook create
 	HWND hwndPageKernelHook = CreateWindowEx(0, WC_STATIC, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
 			                                0, 24, 640, 433, mainHwnd, (HMENU)ID_PAGE_KERNELHOOK, hInstance, NULL);
-	SetWindowLong(hwndPageKernelHook, GWLP_WNDPROC, (LONG_PTR)WndPageKernelHookProc);
+	SetWindowLongPtr(hwndPageKernelHook, GWLP_WNDPROC, (LONG_PTR)WndPageKernelHookProc);
 	
 	HWND hwndPageKernelHookTab = CreateWindowEx(0, WC_TABCONTROL, NULL, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TCS_MULTISELECT,
 			                      0, 0, 640, 25, hwndPageKernelHook, (HMENU)ID_TAB_CONTROL_KERNELHOOK, hInstance, NULL);
@@ -1538,7 +1541,7 @@ bool InitWindow(PMSG msg, HINSTANCE hInstance, time_t startTime, time_t eachTime
 
 	HWND hwndPageSSDT = CreateWindowEx(0, WC_STATIC, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
 			                            0, 24, 640, 401, hwndPageKernelHook, (HMENU)ID_PAGE_SSDT, hInstance, NULL);
-	SetWindowLong(hwndPageSSDT, GWLP_WNDPROC, (LONG_PTR)WndPageSSDTProc);
+	SetWindowLongPtr(hwndPageSSDT, GWLP_WNDPROC, (LONG_PTR)WndPageSSDTProc);
 	
 	// PageSSDT create
 	HWND hwndSSDTListView = CreateWindowEx(WS_EX_CLIENTEDGE, WC_LISTVIEW, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER,
@@ -1554,7 +1557,7 @@ bool InitWindow(PMSG msg, HINSTANCE hInstance, time_t startTime, time_t eachTime
 
 	HWND hwndPageSSSDT = CreateWindowEx(0, WC_STATIC, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
 			                            0, 24, 640, 401, hwndPageKernelHook, (HMENU)ID_PAGE_SSSDT, hInstance, NULL);
-	SetWindowLong(hwndPageSSSDT, GWLP_WNDPROC, (LONG_PTR)WndPageSSSDTProc);
+	SetWindowLongPtr(hwndPageSSSDT, GWLP_WNDPROC, (LONG_PTR)WndPageSSSDTProc);
 	
 	// PageSSSDT create
 	HWND hwndSSSDTListView = CreateWindowEx(WS_EX_CLIENTEDGE, WC_LISTVIEW, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER,
@@ -1571,7 +1574,7 @@ bool InitWindow(PMSG msg, HINSTANCE hInstance, time_t startTime, time_t eachTime
 	// PageObjectHook create
 	HWND hwndPageObjectHook = CreateWindowEx(0, WC_STATIC, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
 				                0, 24, 640, 401, hwndPageKernelHook, (HMENU)ID_PAGE_OBJECT_HOOK, hInstance, NULL);
-	SetWindowLong(hwndPageObjectHook, GWLP_WNDPROC, (LONG_PTR)WndPageObjectHook);
+	SetWindowLongPtr(hwndPageObjectHook, GWLP_WNDPROC, (LONG_PTR)WndPageObjectHook);
 	
 	HWND hwndObjectHookListView = CreateWindowEx(WS_EX_CLIENTEDGE, WC_LISTVIEW, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER,
 		                            2, 2, 626, 376, hwndPageObjectHook, (HMENU)ID_OBJECT_HOOK_LISTVIEW, hInstance, NULL);
