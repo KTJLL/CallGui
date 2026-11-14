@@ -32,35 +32,9 @@ int QueryProcedures(PBYTE Buffer, PIMAGE_SECTION_HEADER pTargetSection, PBYTE pT
 	ULONG pTextStartFOA = pTargetSection->PointerToRawData;
 	ULONG pTextStartRVA = pTargetSection->VirtualAddress;
 	LONG pTextLoadOffset = pTextStartRVA - pTextStartFOA;
-    
-    /*PBYTE pCallStringInit = 0;
-    LONG Pattern = RtlInitUnicodeStringRVA - pTargetSection->VirtualAddress - 5;
-	for(PBYTE i=(PBYTE)pTarget;i>pTarget-0x400;i--){        // 从类型创建前查找初始化类型名的代码
-		if(*(PLONG)(i+1) == Pattern && *i == 0xe8){ 
-			pCallStringInit = i;
-			break;
-		}
-        Pattern--;
-	}
-
-    ULONG ReferenceNameRVA = 0;
-	for(PBYTE i=(PBYTE)pCallStringInit;i>pTarget-0x40;i--){ // 从初始化类型名的代码前查找lea rdx, [u_name]
-		if(*(PUSHORT)i == 0x8d48 && *(i+2) == 0x15){
-			ReferenceNameRVA = i - Buffer + pTextLoadOffset;    // 引用的名字
-			break;
-		}
-	}
-
-    if (!ReferenceNameRVA){                                 // 引用包装完成的UNICODE_STRING
-        for(PBYTE i=pTarget;i>=(PBYTE)pTarget-0x40;i--){    // 查找lea rcx, [unicode_string]
-            if(*(PULONG)i == 0x24548d48){
-                StackStartOffset = (ULONG)*(PUCHAR)(i+4);
-            }
-        }
-    }*/
 	
 	PBYTE pFuncStart = 0;
-	for(PBYTE i=(PBYTE)pTarget;i>pTarget-0x400;i--){        // 查找函数序言
+	for(PBYTE i=(PBYTE)pTarget;i>pTarget-0x800;i--){        // 查找函数序言
 		if(*(PULONG)i == 0x8148f3ff && *(PUCHAR)(i+4) == 0xec){
 			pFuncStart = i;
 			break;
@@ -68,49 +42,122 @@ int QueryProcedures(PBYTE Buffer, PIMAGE_SECTION_HEADER pTargetSection, PBYTE pT
 	}
 	
 	if(!pFuncStart){
-		return 1;
+		pFuncStart = pTarget - 0x800;
 	}
 	
 	ULONG StackStartOffset = 0;
-    ULONG procedureNameRVA = 0;
-    ULONG USNameStackOffset = 0;
-	for(PBYTE i=pTarget;i>=(PBYTE)pTarget-0x20;i--){        // 查找初始化结构的栈起始偏移 lea rdx, [rsp+base]
-		if(*(PULONG)i == 0x24548d48){
+	for(PBYTE i=pTarget;i>=(PBYTE)pFuncStart;i--){
+		if(*(PULONG)i == 0x24548d48){						// 查找初始化结构的栈起始偏移 lea rdx, [rsp+base]
 			StackStartOffset = (ULONG)*(PUCHAR)(i+4);
-            continue;
+            break;
 		}
 
+		if(*(PULONG)i == 0x24948d48){						// 32位偏移版本
+			StackStartOffset = *(PULONG)(i+4);
+			break;
+		}
+	}
+
+	if (!StackStartOffset) {
+		printf("No Stack variable found\n");
+		return 1;
+	}
+
+    ULONG procedureNameFOA = 0;
+    ULONG USNameStackOffset = 0;
+
+	PBYTE pLoadStackUSString = 0;
+	for(PBYTE i=pTarget;i>=pFuncStart;i--){
 		if(*(PULONG)i == 0x244c8d48){                       // 查找lea rcx, [rsp+xx]
 			USNameStackOffset = (ULONG)*(PUCHAR)(i+4);
-
+			pLoadStackUSString = i;
+			break;
+		}
+	
+		if(*(PULONG)i == 0x248c8d48){						// 32位偏移版本
+			USNameStackOffset = *(PULONG)(i+4);
+			pLoadStackUSString = i;
+			break;
 		}
 
 		if(*(PUSHORT)i == 0x8d48 && *(i+2) == 0x0d){        // 引用全局变量，查找lea rcx, [rip+offset]
             ULONG TargetRVA = i - Buffer + pTextLoadOffset;
-            ULONG GlobalUSStructFOA = RvaToFoa(ntHeaders, pSection, *(PLONG)(i+4) + TargetRVA + 7);
+            ULONG GlobalUSStructFOA = RvaToFoa(ntHeaders, pSection, *(PLONG)(i+3) + TargetRVA + 7);
             if (GlobalUSStructFOA + sizeof(UNICODE_STRING) > SizeOfFile)
                 continue;
             
-            PUNICODE_STRING GlobalUS = (PUNICODE_STRING)(i + GlobalUSStructFOA);
-            procedureNameRVA = (ULONG64)GlobalUS->Buffer - ntHeaders->OptionalHeader.ImageBase;
-            continue;
+            PUNICODE_STRING GlobalUS = (PUNICODE_STRING)(Buffer + GlobalUSStructFOA);
+            procedureNameFOA = (ULONG64)GlobalUS->Buffer - ntHeaders->OptionalHeader.ImageBase - pTextLoadOffset;
+			if (procedureNameFOA + sizeof(UNICODE_STRING) > SizeOfFile){
+				procedureNameFOA = 0;
+				continue;
+			}
+            break;
 		}
 	}
 	
-	if(!StackStartOffset){
-		for(PBYTE i=pTarget;i>=(PBYTE)pTarget-0x20;i--){    // 32位偏移版本
-			if(*(PULONG)i == 0x24948d48){
-				StackStartOffset = *(PULONG)(i+4);
-			}
+	if (pLoadStackUSString) {
+		for(PBYTE pLdStr=pLoadStackUSString;pLdStr>=pFuncStart;pLdStr--){				// 查找 call RtlInitUnicodeString
+			if(*pLdStr != 0xe8) continue;
+			
+			ULONG CurRVA = pLdStr - Buffer + pTextLoadOffset;
+			if(*(PLONG)(pLdStr+1) != RtlInitUnicodeStringRVA - CurRVA - 5) continue;	// 调用的不是RtlInitUnicodeString
 
-			if(*(PULONG)i == 0x248c8d48){
-				USNameStackOffset = *(PULONG)(i+4);
+			BOOL bFindString = FALSE;
+			for(PBYTE i=pLdStr;i>=pLdStr-0x100;i--){		// 查找对rcx写入 即传第一个参数
+				if (*(PUSHORT)i != 0x8d48 || *(i+3) != 0x24) continue;
+
+				ULONG StackReferenceOffset = 0;
+				switch(*(i+2)){
+					case 0x4c: {				// lea rcx, [rsp + 8]
+						StackReferenceOffset = (ULONG)*(i+4);
+						break;
+					}
+					case 0x8c: {				// lea rcx, [rsp + 32]
+						StackReferenceOffset = *(PULONG)(i+4);
+						break;
+					}
+				}
+				//if (StackReferenceOffset != USNameStackOffset) continue; // 没有找到引用 说明调用点找错了 返回上一步继续查找调用点
+				
+				for(PBYTE j=pLdStr;j>=pLdStr-0x100;j--){		// 查找对rdx写入 即传第二个参数
+					if (*(PUSHORT)j != 0x8d48 || *(j+2) != 0x15) continue;
+
+					//procedureNameFOA = *(PLONG)(j+3) + j - Buffer + 7;
+					ULONG procedureRVA = *(PLONG)(j+3) + j - Buffer + pTextLoadOffset + 7;
+					procedureNameFOA = RvaToFoa(ntHeaders, pSection, procedureRVA);
+					bFindString = TRUE;
+					break;
+				}
+				if (bFindString) break;
 			}
+			if (bFindString) break;
 		}
-		
-		if(!StackStartOffset){
-			return 1;
+	}
+
+	CHAR procedureName[24];
+	if (!procedureNameFOA || procedureNameFOA > SizeOfFile) {
+		printf("Unknown: ");
+	} else {
+		LPCWCHAR procedureNameWide = (LPCWCHAR)(Buffer + procedureNameFOA);
+
+		size_t cap = 24 - 1;                 // 留给 '\0' 的最后一个字节
+		size_t n = 0;
+		while (n < cap && n < SizeOfFile-procedureNameFOA) {
+			wchar_t wc = procedureNameWide[n];
+
+			// ★关键：即便 src 里没有 '\0'，也会被 n < srcChars 截断
+			if (wc == L'\0') break;
+
+			if (wc >= 0x20 && wc <= 0x7E)
+				procedureName[n] = (char)wc;                // 可打印 ASCII 原样保留
+			else
+				procedureName[n] = '?';                     // 其它字符统一替换
+
+			n++;
 		}
+		procedureName[n] = '\0'; 
+		printf("%s: ", procedureName);
 	}
 	
 	ULONG64 rax = 0, rcx = 0, rbp = 0;
@@ -135,9 +182,6 @@ int QueryProcedures(PBYTE Buffer, PIMAGE_SECTION_HEADER pTargetSection, PBYTE pT
 				}
 			}
 		}
-		/*if(i<pCallLast){
-			continue;
-		}*/
 		if(*(PUSHORT)i == 0x8948 && *(PUCHAR)(i+3) == 0x24){
 			ULONG StackOffset = 0;
 			ULONG StructOffset = 0;
@@ -196,18 +240,16 @@ int QueryProcedures(PBYTE Buffer, PIMAGE_SECTION_HEADER pTargetSection, PBYTE pT
 				continue;
 			}
 			StructOffset = StackOffset - (ULONG)StackStartOffset;
-            if (StructOffset <= 0x30 && StructOffset > 0x30 + sizeof(Procedures)){
-                continue;
-            }
+            if (StructOffset < 0x30 || StructOffset > 0x30 + sizeof(Procedures)) continue;
+			if (StructOffset & 7) continue;
 			Procedures[(StructOffset-0x30) >> 3] = 0;
 		}
 	}
 	
 	//printf("0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX\n", DumpProcedure, OpenProcedure, CloseProcedure, DeleteProcedure, ParseProcedure, SecurityProcedure, QueryNameProcedure, OkayToCloseProcedure);
-	
 	for(int i=0;i<8;i++){
 		printf("0x%llX ", Procedures[i]);
-        procedureVAs[DataIndex][i] = Procedures[i] + KernelBase;
+        //procedureVAs[DataIndex][i] = Procedures[i] + KernelBase;
 	}
 	printf("\n");
     return 0;
@@ -238,7 +280,7 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
 
 	CHAR NtOsKrnlPath[MAX_PATH];
 	GetSystemDirectoryA(NtOsKrnlPath, MAX_PATH);
-	strcat(NtOsKrnlPath, "\\..\\SysNative\\ntoskrnl.exe");
+	strcat(NtOsKrnlPath, "\\..\\system32\\ntoskrnl.exe");
 
 	HANDLE hFile = CreateFileA(NtOsKrnlPath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (hFile == INVALID_HANDLE_VALUE) return FALSE;
@@ -322,14 +364,18 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
 	WORD* AddrOrdinals = (WORD*)(Buffer + RvaToFoa(ntHeaders, pSection, ExportDir->AddressOfNameOrdinals));
 	
 	ULONG ObCreateObjectTypeFOA = 0;
+	ULONG RtlInitUnicodeStringRVA = 0;
 	for(int i=0;i<ExportDir->NumberOfNames;i++){
 		if(strcmp((LPCSTR)(Buffer+RvaToFoa(ntHeaders, pSection, AddrNames[i])), "ObCreateObjectType") == 0){
 			ObCreateObjectTypeFOA = RvaToFoa(ntHeaders, pSection, AddrFunctions[AddrOrdinals[i]]);
-			break;
-			//printf("0x%X\n", AddrFunctions[AddrOrdinals[i]]);
+			continue;
+		}
+		if(strcmp((LPCSTR)(Buffer+RvaToFoa(ntHeaders, pSection, AddrNames[i])), "RtlInitUnicodeString") == 0){
+			RtlInitUnicodeStringRVA = AddrFunctions[AddrOrdinals[i]];
+			continue;
 		}
 	}
-	if(!ObCreateObjectTypeFOA){
+	if(!ObCreateObjectTypeFOA || !RtlInitUnicodeStringRVA){
 		return 1;
 	}
 	
@@ -355,7 +401,8 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
         for (PBYTE i=sectionStart;i<sectionEnd-4;i++){
             if (*(PLONG)(i+1) == Pattern){
                 if (*i == 0xe8){
-                    printf("calling at 0x%X", FoaToRva(ntHeaders, pSection, i-Buffer));
+                    printf("\ncalling at 0x%X ", FoaToRva(ntHeaders, pSection, i-Buffer));
+					QueryProcedures(Buffer, pEachSection, i, fileSize, ntHeaders, pSection, KernelImageBase, RtlInitUnicodeStringRVA);
                 }
             }
 
@@ -527,7 +574,7 @@ BOOL GetOriginSSSDTData(){
 			if(1){
 				INT32 v13 = *(PDWORD)(i+13);
 				INT32 v3 = *(PDWORD)(i+3);
-				DWORD W32pServiceTableRVA = v3 + FoaToRva(ntHeaders, pSection, (DWORD)(i - (DWORD)Buffer)) + 7;
+				DWORD W32pServiceTableRVA = v3 + FoaToRva(ntHeaders, pSection, (DWORD)(i - (INT8*)Buffer)) + 7;
 				W32pServiceTable = (PULONG64)(Buffer + RvaToFoa(ntHeaders, pSection, W32pServiceTableRVA));
 				//printf("0x%X 0x%X 0x%X\n", v3, W32pServiceTableRVA, W32pServiceTable);
 				//CHAR buffer[260];

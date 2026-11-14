@@ -9,12 +9,8 @@ OBJS     = $(SRCS:.cpp=.o)
 RES_OBJS = appres.o
 ALL_OBJS = $(OBJS) $(RES_OBJS)
 
-# 【关键修改 1】加入 -flto 和头文件路径，并将 -O0 改为 -O2 或 -O3
-# 注意：加了 -flto 且用了较高优化级别后，调试体验会变差（变量被优化掉等）
-CXXFLAGS = -Og -g -finput-charset=utf-8 -fexec-charset=gbk -Isubproj/cpueaxh/cpueaxh
-
-# 【关键修改 2】加入 cpueaxh 静态库的链接
-LIBS     = -lcomctl32 -lgdi32 -lpsapi -static -mconsole -Lsubproj/cpueaxh/cpueaxh -lcpueaxh
+LIBS     = -lcomctl32 -lgdi32 -lpsapi -static -mconsole
+CXXFLAGS = -O0 -g -finput-charset=utf-8 -fexec-charset=gbk
 
 RM       = rm -f
 
@@ -22,7 +18,7 @@ RM       = rm -f
 
 all: $(BIN)
 
-# 【关键修改 3】链接命令加入 -flto
+# 链接命令加入 -flto
 $(BIN): $(ALL_OBJS)
 	$(CPP) $(ALL_OBJS) -o "$(BIN)" $(LIBS) -flto
 
