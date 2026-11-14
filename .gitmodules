@@ -1,6 +1,6 @@
 [submodule "subproj/driver"]
 	path = subproj/driver
 	url = https://github.com/KTJLL/CallGui-Driver
-[submodule "subproj/cpueaxh"]
-	path = subproj/cpueaxh
-	url = https://github.com/saileaxh/cpueaxh.git
+[submodule "subproj/zydis"]
+	path = subproj/zydis
+	url = https://github.com/zyantific/zydis.git
