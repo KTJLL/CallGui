@@ -386,8 +386,19 @@ BOOL QueryObjectHook(HWND hwndListView){
 	if (!DeviceIoControl(hSys, CTL_CODE_QUERY_OBJECT_TYPE_CALLBACK, NULL, 0, (PVOID)pQoin, dwSize, &dwReturn, NULL)) {
 		SetWindowText(hInfoTextWnd, "ObjectHook个数: 0 ObjectType_Callback个数: 0");
 		ShowWindow(hwndListView, SW_SHOW);
+		free(pQoin);
 		return FALSE;
 	}
+
+	ULONG64 ObjectDataSize = sizeof(QUERY_OBJECT_TYPE_INFORMATION);
+	PQUERY_OBJECT_TYPE_INFORMATION qOpin = (PQUERY_OBJECT_TYPE_INFORMATION)malloc(ObjectDataSize);
+	if (!qOpin) return FALSE;
+	if (!DeviceIoControl(hSys, CTL_CODE_QUERY_OBJECT_TYPE_DATA, NULL, 0, qOpin, ObjectDataSize, &dwReturn, NULL)) {
+		free(qOpin);
+		free(pQoin);
+		return FALSE;
+	}
+
 	LVITEM lvi;
 	lvi.mask = LVIF_TEXT;
 	lvi.iItem = 0;
@@ -422,6 +433,14 @@ BOOL QueryObjectHook(HWND hwndListView){
 	}
 	
 	for (int index=0;index<42;index++){
+		ULONG TargetObjectIndex = 0;
+		for(int i=0;i<qOpin->numberOfObjectTypes;i++){
+			if(wcscmp(procedureNames[index].ShortName, qOpin->infos[i].Name) == 0){
+				TargetObjectIndex = i;
+				break;
+			}
+		}
+
 		for(int i=0;i<8;i++){
 			if(!(procedureNames[index].ProcedureName[i])){
 				continue;
@@ -430,10 +449,16 @@ BOOL QueryObjectHook(HWND hwndListView){
 			strcpy(Buffer, procedureNames[index].ProcedureName[i]);
 			SendMessage(hwndListView, LVM_INSERTITEM, 0, (LPARAM)&lvi);
 			lvi.iSubItem ++;
-			sprintf(Buffer, "-");
+			ULONG64 CurProcedure = qOpin->infos[TargetObjectIndex].ObjectProcedures[i];
+			sprintf(Buffer, "0x%llX", CurProcedure);
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 			lvi.iSubItem ++;
-			strcpy(Buffer, "ObjectHook");
+			//strcpy(Buffer, CurProcedure==procedureVAs[index][i] : "ObjectHook" ? "");
+			if (CurProcedure == procedureVAs[index][i]) {
+				strcpy(Buffer, "-");
+			} else {
+				strcpy(Buffer, "ObjectHook");
+			}
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 			lvi.iSubItem ++;
 			sprintf(Buffer, "0x%016llX", (ULONG64)procedureVAs[index][i]);
@@ -445,6 +470,9 @@ BOOL QueryObjectHook(HWND hwndListView){
 		}
 	}
 	
+	free(qOpin);
+	free(pQoin);
+
 	//free(pQsin);
 	sprintf(Buffer, "ObjectHook个数: %d ObjectType_Callback个数: %d", 0, (ULONG)pQoin->numberOfCallbacks);
 	SetWindowText(hInfoTextWnd, Buffer);
@@ -872,7 +900,7 @@ BOOL QueryHandles(HWND hwndListView, ULONG64 pid) {
 		}*/
 		UCHAR ObjectType = qHpin->infos[index].objectType;
 		if (ObjectType < qOpin->numberOfObjectTypes && ObjectType >= 2){
-			memcpy(WideBuffer, &qOpin->names[ObjectType-2], 24 * sizeof(WCHAR));
+			memcpy(WideBuffer, qOpin->infos[ObjectType-2].Name, 24 * sizeof(WCHAR));
 			//MessageBoxW(NULL, WideBuffer, L"", MB_OK);
 			SendMessage(hwndListView, LVM_SETITEMW, 0, (LPARAM)&lviw);
 		} else {

@@ -135,7 +135,7 @@ int QueryProcedures(PBYTE Buffer, PIMAGE_SECTION_HEADER pTargetSection, PBYTE pT
 		}
 	}
 
-	CHAR procedureName[24];
+	/*CHAR procedureName[24];
 	if (!procedureNameFOA || procedureNameFOA > SizeOfFile) {
 		printf("Unknown: ");
 	} else {
@@ -158,31 +158,23 @@ int QueryProcedures(PBYTE Buffer, PIMAGE_SECTION_HEADER pTargetSection, PBYTE pT
 		}
 		procedureName[n] = '\0'; 
 		printf("%s: ", procedureName);
-	}
+	}*/
 	
 	ULONG64 rax = 0, rcx = 0, rbp = 0;
 	ULONG64 Procedures[8];
 	memset(Procedures, 0, sizeof(Procedures));
 	for(PBYTE i=pFuncStart;i<pTarget-4;i++){
-		if(*(PUSHORT)i == 0x8d48){
+		if(*(PUSHORT)i == 0x8d48){				// 模拟lea rax/rcx/rbp, [rip+off]对寄存器的写入
 			LONG OffsetProcedure = *(PLONG)(i+3);
 			ULONG64 Procedure = OffsetProcedure+i-Buffer+pTextLoadOffset+7;
 			switch (*(PUCHAR)(i+2)) {
-				case 0x05: {
-					rax = Procedure;
-					break;
-				}
-				case 0x0d: {
-					rcx = Procedure;
-					break;
-				}
-				case 0x2d: {
-					rbp = Procedure;
-					break;
-				}
+				case 0x05: rax = Procedure; break;
+				case 0x0d: rcx = Procedure; break;
+				case 0x2d: rbp = Procedure; break;
 			}
 		}
-		if(*(PUSHORT)i == 0x8948 && *(PUCHAR)(i+3) == 0x24){
+
+		if(*(PUSHORT)i == 0x8948 && *(PUCHAR)(i+3) == 0x24){	// 模拟 mov [rsp+off], rax/rcx/rbp对栈上procedure的写入
 			ULONG StackOffset = 0;
 			ULONG StructOffset = 0;
 			switch (*(PUCHAR)(i+2) & 0xC0) { // 1100 0000
@@ -200,18 +192,9 @@ int QueryProcedures(PBYTE Buffer, PIMAGE_SECTION_HEADER pTargetSection, PBYTE pT
 			ULONG64 Procedure = 0;
 			if(!(StructOffset & 0x7) && StructOffset >= 0x30 && StructOffset < 0x30 + sizeof(Procedures)){
 				switch (*(PUCHAR)(i+2) & 0x3F) {
-					case 0x04: {
-						Procedure = rax;
-						break;
-					}
-					case 0x0c: {
-						Procedure = rcx;
-						break;
-					}
-					case 0x2c: {
-						Procedure = rbp;
-						break;
-					}
+					case 0x04: Procedure = rax; break;
+					case 0x0c: Procedure = rcx; break;
+					case 0x2c: Procedure = rbp; break;
 					default: continue;
 				}		
 				Procedures[(StructOffset-0x30) >> 3] = Procedure;	
@@ -247,11 +230,21 @@ int QueryProcedures(PBYTE Buffer, PIMAGE_SECTION_HEADER pTargetSection, PBYTE pT
 	}
 	
 	//printf("0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX 0x%llX\n", DumpProcedure, OpenProcedure, CloseProcedure, DeleteProcedure, ParseProcedure, SecurityProcedure, QueryNameProcedure, OkayToCloseProcedure);
-	for(int i=0;i<8;i++){
-		printf("0x%llX ", Procedures[i]);
-        //procedureVAs[DataIndex][i] = Procedures[i] + KernelBase;
+
+	ULONG DataIndex = 0;
+	for(int j=0;j<42;j++){
+		if (!procedureNameFOA || procedureNameFOA > SizeOfFile) {
+			continue;
+		}
+
+		LPCWCHAR procedureNameWide = (LPCWCHAR)(Buffer + procedureNameFOA);
+		if (wcscmp(procedureNameWide, procedureNames[j].ShortName) == 0){
+			for(int i=0;i<8;i++){
+				procedureVAs[j][i] = Procedures[i] + KernelBase;
+			}
+			break;
+		}
 	}
-	printf("\n");
     return 0;
 }
 
@@ -401,8 +394,8 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
         for (PBYTE i=sectionStart;i<sectionEnd-4;i++){
             if (*(PLONG)(i+1) == Pattern){
                 if (*i == 0xe8){
-                    printf("\ncalling at 0x%X ", FoaToRva(ntHeaders, pSection, i-Buffer));
-					QueryProcedures(Buffer, pEachSection, i, fileSize, ntHeaders, pSection, KernelImageBase, RtlInitUnicodeStringRVA);
+                    //printf("\ncalling at 0x%X ", FoaToRva(ntHeaders, pSection, i-Buffer));
+					QueryProcedures(Buffer, pEachSection, i, fileSize, ntHeaders, pSection, qsinf.KernelBase, RtlInitUnicodeStringRVA);
                 }
             }
 

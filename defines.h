@@ -15,9 +15,8 @@ extern const char* sssdtfunc[SSSDT_NUMBERS];
 typedef struct _PROCEDURE_NAMES {
     const char *ObjectName;
     const WCHAR *ShortName;
+    const char *AsciiName;
     const char *ProcedureName[8];
-    UINT8 pattern[32];
-    UINT Length;
     //char *DumpProcedure, *OpenProcedure, *CloseProcedure, *DeleteProcedure, *ParseProcedure, *SecurityProcedure, *QueryNameProcedure, *OkayToCloseProcedure;
 } PROCEDURE_NAMES, *PPROCEDURE_NAMES;
 
