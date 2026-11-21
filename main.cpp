@@ -460,11 +460,10 @@ BOOL QueryObjectHook(HWND hwndListView){
 			lvi.iSubItem = 0;
 			SendMessage(hwndListView, LVM_INSERTITEM, 0, (LPARAM)&lvi);
 			lvi.iSubItem ++;
-			ULONG64 CurProcedure = qOpin->infos[TargetObjectIndex].ObjectProcedures[i];
 			sprintf(Buffer, "0x%016llX", (ULONG64)procedureVAs[index][i]);
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 			lvi.iSubItem ++;
-			//strcpy(Buffer, CurProcedure==procedureVAs[index][i] : "ObjectHook" ? "");
+			ULONG64 CurProcedure = qOpin->infos[TargetObjectIndex].ObjectProcedures[i];
 			if (CurProcedure == procedureVAs[index][i]) {
 				strcpy(Buffer, "-");
 			} else {
