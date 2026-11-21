@@ -432,6 +432,7 @@ BOOL QueryObjectHook(HWND hwndListView){
 		}
 	}
 	
+	ULONG ObjectHookCount = 0;
 	for (int index=0;index<42;index++){
 		ULONG TargetObjectIndex = 0;
 		for(int i=0;i<qOpin->numberOfObjectTypes;i++){
@@ -442,15 +443,25 @@ BOOL QueryObjectHook(HWND hwndListView){
 		}
 
 		for(int i=0;i<8;i++){
-			if(!(procedureNames[index].ProcedureName[i])){
+			if(!procedureVAs[index][i] && !qOpin->infos[TargetObjectIndex].ObjectProcedures[i]){
 				continue;
 			}
+
+			if(!procedureNames[index].ProcedureName[i]){
+				const char* DefaultProcedureName[8] = {
+					"DumpProcedure", "OpenProcedure", "CloseProcedure", 
+					"DeleteProcedure", "ParseProcedure", "SeDefaultMethod", 
+					"QueryNameProcedure", "OkayToCloseProcedure"
+				};
+				strcpy(Buffer, DefaultProcedureName[i]);
+			} else {
+				strcpy(Buffer, procedureNames[index].ProcedureName[i]);
+			}
 			lvi.iSubItem = 0;
-			strcpy(Buffer, procedureNames[index].ProcedureName[i]);
 			SendMessage(hwndListView, LVM_INSERTITEM, 0, (LPARAM)&lvi);
 			lvi.iSubItem ++;
 			ULONG64 CurProcedure = qOpin->infos[TargetObjectIndex].ObjectProcedures[i];
-			sprintf(Buffer, "0x%llX", CurProcedure);
+			sprintf(Buffer, "0x%016llX", (ULONG64)procedureVAs[index][i]);
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 			lvi.iSubItem ++;
 			//strcpy(Buffer, CurProcedure==procedureVAs[index][i] : "ObjectHook" ? "");
@@ -458,10 +469,11 @@ BOOL QueryObjectHook(HWND hwndListView){
 				strcpy(Buffer, "-");
 			} else {
 				strcpy(Buffer, "ObjectHook");
+				ObjectHookCount ++;
 			}
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 			lvi.iSubItem ++;
-			sprintf(Buffer, "0x%016llX", (ULONG64)procedureVAs[index][i]);
+			sprintf(Buffer, "0x%016llX", CurProcedure);
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 			lvi.iSubItem ++;
 			sprintf(Buffer, procedureNames[index].ObjectName);
@@ -469,14 +481,14 @@ BOOL QueryObjectHook(HWND hwndListView){
 			lvi.iItem ++;
 		}
 	}
-	
-	free(qOpin);
-	free(pQoin);
 
 	//free(pQsin);
-	sprintf(Buffer, "ObjectHook个数: %d ObjectType_Callback个数: %d", 0, (ULONG)pQoin->numberOfCallbacks);
+	sprintf(Buffer, "ObjectHook个数: %d ObjectType_Callback个数: %d", ObjectHookCount, (ULONG)(ULONG64)pQoin->numberOfCallbacks);
 	SetWindowText(hInfoTextWnd, Buffer);
 	ShowWindow(hwndListView, SW_SHOW);
+
+	free(qOpin);
+	free(pQoin);
 	return TRUE;
 }
 
