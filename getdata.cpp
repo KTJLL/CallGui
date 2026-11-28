@@ -27,15 +27,64 @@ DWORD FoaToRva(PIMAGE_NT_HEADERS64 ntHeaders, PIMAGE_SECTION_HEADER pSection, DW
 	return 0;
 }
 
+static BOOL IsFuncPrologue(PBYTE p) {
+    /* ---- 形式 1: push <reg>; sub rsp, imm32/imm8 ---- */
+    /* push rbx/rbp/rsi/rdi 的长编码 FF F3/F5/F6/F7 + 48 81/83 EC */
+    if ((p[0] == 0xFF &&
+         (p[1] == 0xF3 || p[1] == 0xF5 || p[1] == 0xF6 || p[1] == 0xF7)) &&
+        p[2] == 0x48 && (p[3] == 0x81 || p[3] == 0x83) && p[4] == 0xEC)
+        return TRUE;
+
+    /* push rbx/rbp/rsi/rdi 的短编码 53/55/56/57 + 48 81/83 EC */
+    if ((p[0] == 0x53 || p[0] == 0x55 || p[0] == 0x56 || p[0] == 0x57) &&
+        p[1] == 0x48 && (p[2] == 0x81 || p[2] == 0x83) && p[3] == 0xEC)
+        return TRUE;
+
+    /* push r12-r15: 41 54/55/56/57 + 48 81/83 EC */
+    if (p[0] == 0x41 &&
+        (p[1] == 0x54 || p[1] == 0x55 || p[1] == 0x56 || p[1] == 0x57) &&
+        p[2] == 0x48 && (p[3] == 0x81 || p[3] == 0x83) && p[4] == 0xEC)
+        return TRUE;
+
+    /* ---- 形式 2: mov [rsp+8], rbx/rbp/rsi/rdi; sub rsp, imm ---- */
+    if (p[0] == 0x48 && p[1] == 0x89 &&
+        (p[2] == 0x5C || p[2] == 0x6C || p[2] == 0x74 || p[2] == 0x7C) &&
+        p[3] == 0x24 && p[4] == 0x08 &&
+        p[5] == 0x48 && (p[6] == 0x81 || p[6] == 0x83) && p[7] == 0xEC)
+        return TRUE;
+
+    /* mov [rsp+8], r12-r15: 4C 89 64/6C/74/7C 24 08 ... */
+    if (p[0] == 0x4C && p[1] == 0x89 &&
+        (p[2] == 0x64 || p[2] == 0x6C || p[2] == 0x74 || p[2] == 0x7C) &&
+        p[3] == 0x24 && p[4] == 0x08)
+        return TRUE;
+
+    /* ---- 形式 3: mov rax, rsp（帧指针式序言） ---- */
+    if (p[0] == 0x48 && p[1] == 0x8B && p[2] == 0xC4)
+        return TRUE;
+
+    /* ---- 形式 4: 纯 sub rsp, imm（无保存寄存器） ---- */
+    if (p[0] == 0x48 && p[1] == 0x83 && p[2] == 0xEC)
+        return TRUE;
+    if (p[0] == 0x48 && p[1] == 0x81 && p[2] == 0xEC)
+        return TRUE;
+
+    return FALSE;
+}
+
+PBYTE QueryGlobalUSInit(ULONG UnicodeStringRVA, PBYTE Buffer, PIMAGE_NT_HEADERS64 ntHeaders, \
+					PIMAGE_SECTION_HEADER pSection);
+
 BOOL QueryProcedures(PBYTE Buffer, PIMAGE_SECTION_HEADER pTargetSection, PBYTE pTarget, ULONG SizeOfFile,\
-					PIMAGE_NT_HEADERS64 ntHeaders, PIMAGE_SECTION_HEADER pSection, ULONG64 KernelBase, ULONG RtlInitUnicodeStringRVA){
+					PIMAGE_NT_HEADERS64 ntHeaders, PIMAGE_SECTION_HEADER pSection, ULONG64 KernelBase, \
+					ULONG RtlInitUnicodeStringRVA){
 	ULONG pTextStartFOA = pTargetSection->PointerToRawData;
 	ULONG pTextStartRVA = pTargetSection->VirtualAddress;
 	LONG pTextLoadOffset = pTextStartRVA - pTextStartFOA;
 	
 	PBYTE pFuncStart = 0;
 	for(PBYTE i=(PBYTE)pTarget;i>pTarget-0x800;i--){        // 查找函数序言
-		if(*(PULONG)i == 0x8148f3ff && *(PUCHAR)(i+4) == 0xec){
+		if(IsFuncPrologue(i)){
 			pFuncStart = i;
 			break;
 		}
@@ -65,7 +114,7 @@ BOOL QueryProcedures(PBYTE Buffer, PIMAGE_SECTION_HEADER pTargetSection, PBYTE p
 
     ULONG procedureNameFOA = 0;
     ULONG USNameStackOffset = 0;
-
+	LPCWCHAR procedureNameWide;
 	PBYTE pLoadStackUSString = 0;
 	for(PBYTE i=pTarget;i>=pFuncStart;i--){
 		if(*(PULONG)i == 0x244c8d48){                       // 查找lea rcx, [rsp+xx]
@@ -88,11 +137,16 @@ BOOL QueryProcedures(PBYTE Buffer, PIMAGE_SECTION_HEADER pTargetSection, PBYTE p
             
             PUNICODE_STRING GlobalUS = (PUNICODE_STRING)(Buffer + GlobalUSStructFOA);
             procedureNameFOA = RvaToFoa(ntHeaders, pSection, (ULONG64)GlobalUS->Buffer - ntHeaders->OptionalHeader.ImageBase);
-			if (procedureNameFOA + sizeof(UNICODE_STRING) > SizeOfFile){
-				procedureNameFOA = 0;
-				continue;
+			if (procedureNameFOA + sizeof(UNICODE_STRING) < SizeOfFile){
+				if (GlobalUS->Length != 0 && GlobalUS->MaximumLength != 0){
+					procedureNameWide = (LPCWCHAR)(Buffer + procedureNameFOA); // 找到了
+					break;
+				}
 			}
-            break;
+
+
+
+			continue;
 		}
 	}
 	
@@ -126,6 +180,7 @@ BOOL QueryProcedures(PBYTE Buffer, PIMAGE_SECTION_HEADER pTargetSection, PBYTE p
 					//procedureNameFOA = *(PLONG)(j+3) + j - Buffer + 7;
 					ULONG procedureRVA = *(PLONG)(j+3) + j - Buffer + pTextLoadOffset + 7;
 					procedureNameFOA = RvaToFoa(ntHeaders, pSection, procedureRVA);
+					procedureNameWide = (LPCWCHAR)(Buffer + procedureNameFOA);
 					bFindString = TRUE;
 					break;
 				}
@@ -209,10 +264,9 @@ BOOL QueryProcedures(PBYTE Buffer, PIMAGE_SECTION_HEADER pTargetSection, PBYTE p
 	ULONG DataIndex = 0;
 	for(int j=0;j<42;j++){
 		if (!procedureNameFOA || procedureNameFOA > SizeOfFile) {
-			continue;
+			break;
 		}
 
-		LPCWCHAR procedureNameWide = (LPCWCHAR)(Buffer + procedureNameFOA);
 		if (wcscmp(procedureNameWide, procedureNames[j].ShortName) == 0){
 			for(int i=0;i<8;i++){
 				if (Procedures[i] == 0) continue;
@@ -320,6 +374,7 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
 	
 	ULONG ObCreateObjectTypeFOA = 0;
 	ULONG RtlInitUnicodeStringRVA = 0;
+	ULONG RtlDuplicateUnicodeStringRVA = 0;
 	for(int i=0;i<ExportDir->NumberOfNames;i++){
 		if(strcmp((LPCSTR)(Buffer+RvaToFoa(ntHeaders, pSection, AddrNames[i])), "ObCreateObjectType") == 0){
 			ObCreateObjectTypeFOA = RvaToFoa(ntHeaders, pSection, AddrFunctions[AddrOrdinals[i]]);
@@ -327,6 +382,10 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
 		}
 		if(strcmp((LPCSTR)(Buffer+RvaToFoa(ntHeaders, pSection, AddrNames[i])), "RtlInitUnicodeString") == 0){
 			RtlInitUnicodeStringRVA = AddrFunctions[AddrOrdinals[i]];
+			continue;
+		}
+		if(strcmp((LPCSTR)(Buffer+RvaToFoa(ntHeaders, pSection, AddrNames[i])), "RtlDuplicateUnicodeString") == 0){
+			RtlDuplicateUnicodeStringRVA = AddrFunctions[AddrOrdinals[i]];
 			continue;
 		}
 	}
