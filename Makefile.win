@@ -5,7 +5,7 @@ BUILD    = build
 BIN      = $(BUILD)/call.exe
 
 # make 生成的对象
-SRCS     = main.cpp getdata.cpp sim.cpp
+SRCS     = main.cpp getdata.cpp sim.cpp pe.cpp
 OBJS     = $(addprefix $(BUILD)/,$(SRCS:.cpp=.o))
 RES_OBJS = $(BUILD)/appres.o
 ZYD_OBJS = subproj/zydis/build-win/libZydis.a subproj/zydis/build-win/zycore/libZycore.a

@@ -6,6 +6,7 @@
 #include "main.h"
 #include "getdata.h"
 #include "sim.h"
+#include "pe.h"
 
 DWORD RvaToFoa(PIMAGE_NT_HEADERS64 ntHeader, PIMAGE_SECTION_HEADER pSection, DWORD RVA) {
 	for (int i = 0; i < ntHeader->FileHeader.NumberOfSections; i++, pSection++) {
