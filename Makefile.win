@@ -1,12 +1,13 @@
 # Project: call
 CPP      = x86_64-w64-mingw32-g++
 WINDRES  = x86_64-w64-mingw32-windres
-BIN      = call.exe
+BUILD    = build
+BIN      = $(BUILD)/call.exe
 
 # make 生成的对象
-SRCS     = main.cpp getdata.cpp
-OBJS     = $(SRCS:.cpp=.o)
-RES_OBJS = appres.o
+SRCS     = main.cpp getdata.cpp sim.cpp
+OBJS     = $(addprefix $(BUILD)/,$(SRCS:.cpp=.o))
+RES_OBJS = $(BUILD)/appres.o
 ZYD_OBJS = subproj/zydis/build-win/libZydis.a subproj/zydis/build-win/zycore/libZycore.a
 ALL_OBJS = $(OBJS) $(RES_OBJS) $(ZYD_OBJS)
 
@@ -20,20 +21,27 @@ CXXFLAGS = -O0 -g -finput-charset=utf-8 -fexec-charset=gbk $(INCLUDES)
 RCFLAGS  = $(INCLUDES)
 
 RM       = rm -f
+MKDIR    = mkdir -p
 
 .PHONY: all clean
 
 all: $(BIN)
 
-# 链接命令加入 -flto
-$(BIN): $(ALL_OBJS)
+# 链接产物输出到 build/；| $(BUILD) 保证目录先存在
+$(BIN): $(ALL_OBJS) | $(BUILD)
 	$(CPP) $(ALL_OBJS) -o "$(BIN)" $(LIBS) -flto
 
-%.o: %.cpp
+# 源文件 -> build/xxx.o
+$(BUILD)/%.o: %.cpp | $(BUILD)
 	$(CPP) -c $< -o $@ $(CXXFLAGS)
 
-appres.o: app.rc app.manifest
-	$(WINDRES) app.rc -o appres.o -O coff $(RCFLAGS)
+# 资源文件 -> build/appres.o
+$(BUILD)/appres.o: app.rc app.manifest | $(BUILD)
+	$(WINDRES) app.rc -o $@ -O coff $(RCFLAGS)
+
+# 创建 build 目录（幂等）
+$(BUILD):
+	$(MKDIR) $(BUILD)
 
 clean:
-	$(RM) $(OBJS) $(RES_OBJS) $(BIN)
+	$(RM) -r $(BUILD)
