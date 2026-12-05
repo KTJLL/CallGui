@@ -4,21 +4,22 @@ WINDRES  = x86_64-w64-mingw32-windres
 BUILD    = build
 BIN      = $(BUILD)/call.exe
 
-# make 生成的对象
-SRCS     = main.cpp getdata.cpp sim.cpp pe.cpp
-OBJS     = $(addprefix $(BUILD)/,$(SRCS:.cpp=.o))
-RES_OBJS = $(BUILD)/appres.o
-ZYD_OBJS = subproj/zydis/build-win/libZydis.a subproj/zydis/build-win/zycore/libZycore.a
+# 自动发现 src/ 下所有 .cpp（含子目录）
+SRCS     = $(wildcard src/*.cpp) $(wildcard src/*/*.cpp)
+OBJS     = $(patsubst src/%.cpp,$(BUILD)/%.o,$(SRCS))
+RES_OBJS = $(BUILD)/res/appres.o
+ZYD_OBJS = subproj/zydis/build-win/libZydis.a \
+           subproj/zydis/build-win/zycore/libZycore.a
 ALL_OBJS = $(OBJS) $(RES_OBJS) $(ZYD_OBJS)
 
 LIBS     = -lcomctl32 -lgdi32 -lpsapi -static -mconsole
 
-# 头文件搜索路径
-INCLUDES = -Isubproj/zydis/include \
+INCLUDES = -Isrc -Iinclude \
+           -Isubproj/zydis/include \
            -Isubproj/zydis/dependencies/zycore/include
 
 CXXFLAGS = -O0 -g -finput-charset=utf-8 -fexec-charset=gbk $(INCLUDES)
-RCFLAGS  = $(INCLUDES)
+RCFLAGS  = $(INCLUDES) -Ires
 
 RM       = rm -f
 MKDIR    = mkdir -p
@@ -27,21 +28,17 @@ MKDIR    = mkdir -p
 
 all: $(BIN)
 
-# 链接产物输出到 build/；| $(BUILD) 保证目录先存在
-$(BIN): $(ALL_OBJS) | $(BUILD)
+$(BIN): $(ALL_OBJS)
 	$(CPP) $(ALL_OBJS) -o "$(BIN)" $(LIBS) -flto
 
-# 源文件 -> build/xxx.o
-$(BUILD)/%.o: %.cpp | $(BUILD)
+# 保留 src 相对路径到 build 下
+$(BUILD)/%.o: src/%.cpp
+	@$(MKDIR) $(dir $@)
 	$(CPP) -c $< -o $@ $(CXXFLAGS)
 
-# 资源文件 -> build/appres.o
-$(BUILD)/appres.o: app.rc app.manifest | $(BUILD)
-	$(WINDRES) app.rc -o $@ -O coff $(RCFLAGS)
-
-# 创建 build 目录（幂等）
-$(BUILD):
-	$(MKDIR) $(BUILD)
+$(BUILD)/res/appres.o: res/app.rc res/app.manifest
+	@$(MKDIR) $(dir $@)
+	$(WINDRES) res/app.rc -o $@ -O coff $(RCFLAGS)
 
 clean:
 	$(RM) -r $(BUILD)

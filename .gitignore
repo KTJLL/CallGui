@@ -1,9 +1,5 @@
 # 编译产物
-*.o
-*.exe
-*.res
-*.sys
-
+build/
 test/
 
 # 编辑器/IDE
