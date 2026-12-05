@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <stddef.h>
 
-static int g_verbose = 1;
+static int g_verbose = 0;
 #define SIM_LOG(...) do { if (g_verbose) { \
     printf("[sim] ");   printf(__VA_ARGS__); fputc('\n', stdout); } } while (0)
 #define SIM_ERR(...) do { \
@@ -66,6 +66,3 @@ extern BOOL writeVirtualMemory(CPU* cpu, ULONG64 addr, UINT size, PVOID Buffer);
 extern ULONG64 readRegister(CPU* cpu, ZydisRegister reg, unsigned bytesCount);
 extern void writeRegister(CPU* cpu, ZydisRegister reg, unsigned size_bytes, ULONG64 val);
 extern int sim_run(CPU* cpu);
-
-DWORD RvaToFoa(PIMAGE_NT_HEADERS64 ntHeader, PIMAGE_SECTION_HEADER pSection, DWORD RVA);
-DWORD FoaToRva(PIMAGE_NT_HEADERS64 ntHeaders, PIMAGE_SECTION_HEADER pSection, DWORD FOA);

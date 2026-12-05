@@ -8,25 +8,6 @@
 #include "sim.h"
 #include "pe.h"
 
-DWORD RvaToFoa(PIMAGE_NT_HEADERS64 ntHeader, PIMAGE_SECTION_HEADER pSection, DWORD RVA) {
-	for (int i = 0; i < ntHeader->FileHeader.NumberOfSections; i++, pSection++) {
-		if (RVA >= pSection->VirtualAddress && RVA < pSection->VirtualAddress + pSection->Misc.VirtualSize) {
-			return (RVA - pSection->VirtualAddress) + pSection->PointerToRawData;
-		}
-	}
-	return 0;
-}
-
-DWORD FoaToRva(PIMAGE_NT_HEADERS64 ntHeaders, PIMAGE_SECTION_HEADER pSection, DWORD FOA) {
-	for (int i = 0; i < ntHeaders->FileHeader.NumberOfSections; i++, pSection++) {
-		if (FOA >= pSection->PointerToRawData && 
-			FOA < pSection->PointerToRawData + pSection->SizeOfRawData) {
-			return (FOA - pSection->PointerToRawData) + pSection->VirtualAddress;
-		}
-	}
-	return 0;
-}
-
 static BOOL IsFuncPrologue(PBYTE p) {
     /* ---- 形式 1: push <reg>; sub rsp, imm32/imm8 ---- */
     /* push rbx/rbp/rsi/rdi 的长编码 FF F3/F5/F6/F7 + 48 81/83 EC */
@@ -72,55 +53,58 @@ static BOOL IsFuncPrologue(PBYTE p) {
     return FALSE;
 }
 
-PRUNTIME_FUNCTION FindLastRuntimeFuncBefore(
-    PVOID Buffer, PIMAGE_NT_HEADERS ntHeaders, DWORD targetRva, PIMAGE_SECTION_HEADER pSection)
-{
-    PIMAGE_DATA_DIRECTORY dir =
-        &ntHeaders->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
-    if (dir->VirtualAddress == 0 || dir->Size == 0) return NULL;
+void SimObCreateObjectTypeEx(CPU* cpu){
+    // ---------- 打印 RCX 指向的 UNICODE_STRING 及其字符串 ----------
+    ULONG64 rcx = readRegister(cpu, ZYDIS_REGISTER_RCX, 8);
+    printf("[ObCreateObjectTypeEx] RCX=0x%llX Called at 0x%llX\n", (unsigned long long)rcx, cpu->rip);
 
-    DWORD tableOffset = RvaToFoa(ntHeaders, pSection, dir->VirtualAddress);
-    if (!tableOffset)
-        return NULL;
+    if (rcx) {
+        UNICODE_STRING us = {0};
+        if (readVirtualMemory(cpu, rcx, sizeof(us), &us)) {
+            printf("  UNICODE_STRING { Length=0x%X, MaximumLength=0x%X, Buffer=0x%llX }\n",
+                us.Length, us.MaximumLength, (unsigned long long)us.Buffer);
 
-    // 计算文件内实际可读的字节数，避免越过 SizeOfRawData
-    DWORD rawAvail = dir->Size;
-    {
-        // 定位所在节，取 raw 尾部限制
-        PIMAGE_SECTION_HEADER sec = IMAGE_FIRST_SECTION(ntHeaders);
-        for (WORD i = 0; i < ntHeaders->FileHeader.NumberOfSections; ++i, ++sec) {
-            if (dir->VirtualAddress >= sec->VirtualAddress &&
-                dir->VirtualAddress < sec->VirtualAddress + (sec->Misc.VirtualSize ? sec->Misc.VirtualSize : sec->SizeOfRawData))
-            {
-                DWORD rawRemain = sec->PointerToRawData + sec->SizeOfRawData - tableOffset;
-                if (rawRemain < rawAvail) rawAvail = rawRemain;
-                break;
+            if (us.Buffer && us.Length > 0) {
+                // 限长防止读到非字符串区域后被 %ls 拉爆
+                UINT maxBytes = us.Length;
+                if (maxBytes > 256 * sizeof(WCHAR)) maxBytes = 256 * sizeof(WCHAR);
+                WCHAR wbuf[257] = {0};
+                if (readVirtualMemory(cpu, (ULONG64)us.Buffer, maxBytes, wbuf)) {
+                    wbuf[maxBytes / sizeof(WCHAR)] = L'\0';
+                    // MSVC 下 printf 的 %ls 即宽字符串（等价 C99 的 %ls）
+                    printf("  TypeName = \"%ls\"\n", wbuf);
+                } else {
+                    printf("  [ERR] read UNICODE_STRING.Buffer @0x%llX failed\n",
+                        (unsigned long long)us.Buffer);
+                }
+            } else {
+                printf("  TypeName = <NULL or empty>\n");
             }
-        }
-    }
-
-    DWORD numEntries = rawAvail / sizeof(RUNTIME_FUNCTION);
-    if (numEntries == 0) return NULL;
-
-    PRUNTIME_FUNCTION pTable = (PRUNTIME_FUNCTION)((PBYTE)Buffer + tableOffset);
-
-    // 二分查找：找最后一个 BeginAddress <= targetRva
-    DWORD left = 0, right = numEntries, result = (DWORD)-1;
-    while (left < right) {
-        DWORD mid = left + (right - left) / 2;
-        if (pTable[mid].BeginAddress <= targetRva) {
-            result = mid;
-            left = mid + 1;
         } else {
-            right = mid;
+            printf("  [ERR] read UNICODE_STRING @0x%llX failed\n",
+                (unsigned long long)rcx);
         }
     }
-    return (result == (DWORD)-1) ? NULL : &pTable[result];
+
+    ULONG64 rdx = readRegister(cpu, ZYDIS_REGISTER_RDX, 8);
+    printf("[ObCreateObjectTypeEx] RDX=0x%llX\n", (unsigned long long)rdx);
+
+    // ---------- dump [RDX+0x30] 起连续 8 个 ULONG64 ----------
+    printf("  Dump [RDX+0x30 .. RDX+0x70], 8 x ULONG64:\n");
+    for (int k = 0; k < 8; ++k) {
+        ULONG64 addr = rdx + 0x30 + (ULONG64)k * 8;
+        ULONG64 v    = 0;
+        if (readVirtualMemory(cpu, addr, sizeof(v), &v))
+            printf("    [RDX+0x%02X] = 0x%016llX\n", 0x30 + k * 8, (unsigned long long)v);
+        else
+            printf("    [RDX+0x%02X] = <read failed>\n", 0x30 + k * 8);
+    }
 }
 
 BOOL QueryProcedures(CPU* cpu, PBYTE pTarget, ULONG TargetRva, PBYTE Buffer, \
-        PIMAGE_NT_HEADERS64 ntHeader, PIMAGE_SECTION_HEADER pSection, ULONG64 KernelBase){
-    PRUNTIME_FUNCTION pFunc = FindLastRuntimeFuncBefore(Buffer, ntHeader, TargetRva, pSection);
+        PIMAGE_NT_HEADERS64 ntHeader, PIMAGE_SECTION_HEADER pSection, ULONG64 KernelBase, \
+        PPE_DESCRIPTOR pe){
+    PRUNTIME_FUNCTION pFunc = PeFindFunction(pe, TargetRva);
 
     // 用"函数起始 VA"作为去重 key；fallback 时退化用 pTarget
     ULONG64 funcStart = pFunc ? (KernelBase + pFunc->BeginAddress) : (ULONG64)pTarget;
@@ -147,12 +131,12 @@ BOOL QueryProcedures(CPU* cpu, PBYTE pTarget, ULONG TargetRva, PBYTE Buffer, \
             if (IsFuncPrologue(i)){
                 pStart = i;
                 Size = pTarget - i;
-                cpu->virtualCodeBase = KernelBase + FoaToRva(ntHeader, pSection, i-Buffer);
+                cpu->virtualCodeBase = KernelBase + i-Buffer;
                 break;
             }
         }
     } else {
-        pStart = Buffer + RvaToFoa(ntHeader, pSection, pFunc->BeginAddress);
+        pStart = Buffer + pFunc->BeginAddress;
         Size = pFunc->EndAddress - pFunc->BeginAddress;
         cpu->virtualCodeBase = KernelBase + pFunc->BeginAddress;
     }
@@ -191,156 +175,58 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
 		return FALSE;
 	}
 
-	PBYTE Buffer = (PBYTE)VirtualAlloc(NULL, fileSize, MEM_COMMIT, PAGE_READWRITE);
-	if (!Buffer) {
-		CloseHandle(hFile);
-		return FALSE;
-	}
+	PBYTE Buffer = (PBYTE)LoadPeImage(hFile);
+    CloseHandle(hFile);
 
-	DWORD bytesRead;
-	if (!ReadFile(hFile, Buffer, fileSize, &bytesRead, NULL)) {
-		CloseHandle(hFile);
-		VirtualFree(Buffer, 0, MEM_RELEASE);
-		return FALSE;
-	}
+    if (!Buffer) return FALSE; 
 
-	CloseHandle(hFile);
-
-	PIMAGE_DOS_HEADER dosHeader = (PIMAGE_DOS_HEADER)Buffer;
-	if (dosHeader->e_magic != IMAGE_DOS_SIGNATURE) {
-		VirtualFree(Buffer, 0, MEM_RELEASE);
-		return FALSE;
-	}
-
-	PIMAGE_NT_HEADERS64 ntHeaders = (PIMAGE_NT_HEADERS64)(Buffer + dosHeader->e_lfanew);
-	if (ntHeaders->Signature != IMAGE_NT_SIGNATURE) {
-		VirtualFree(Buffer, 0, MEM_RELEASE);
-		return FALSE;
-	}
-	
-	PIMAGE_SECTION_HEADER pSection = IMAGE_FIRST_SECTION(ntHeaders);
+    PE_DESCRIPTOR pe;
+    PeParse(&pe, Buffer);
 
 	ULONG32 KiServiceTableRVA = qsinf.KiServiceTableAddr - qsinf.KernelBase;
-	PULONG64 KiServiceTableImage = (PULONG64)(Buffer + RvaToFoa(ntHeaders, pSection, KiServiceTableRVA));
-	ULONG64 KernelImageBase = ntHeaders->OptionalHeader.ImageBase;
+	PULONG64 KiServiceTableImage = (PULONG64)(Buffer + KiServiceTableRVA);
+	ULONG64 KernelImageBase = pe.ntHeaders->OptionalHeader.ImageBase;
 	for (int i = 0; i < SSDT_NUMBERS; i++) {
 		ULONG OriginKiServiceTableEntryRVA = KiServiceTableImage[i] - KernelImageBase;
 		ULONG64 OriginKiServiceTableEntryVA = OriginKiServiceTableEntryRVA + qsinf.KernelBase;
 		OriginSSDTData[i] = OriginKiServiceTableEntryVA;
 	}
 
-	pSection = IMAGE_FIRST_SECTION(ntHeaders);
-	
-	ULONG exportDirFOA = RvaToFoa(ntHeaders, pSection, ntHeaders->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress);
-	if (!exportDirFOA){
-		VirtualFree(Buffer, 0, MEM_RELEASE);
-		return FALSE;
-	}
-	
-	PIMAGE_EXPORT_DIRECTORY ExportDir = (PIMAGE_EXPORT_DIRECTORY)(Buffer+exportDirFOA);
-	
-	DWORD* AddrFunctions = (DWORD*)(Buffer + RvaToFoa(ntHeaders, pSection, ExportDir->AddressOfFunctions));
-	DWORD* AddrNames = (DWORD*)(Buffer + RvaToFoa(ntHeaders, pSection, ExportDir->AddressOfNames));
-	WORD* AddrOrdinals = (WORD*)(Buffer + RvaToFoa(ntHeaders, pSection, ExportDir->AddressOfNameOrdinals));
-	
-	ULONG ObCreateObjectTypeFOA = 0;
-	ULONG RtlInitUnicodeStringRVA = 0;
-	ULONG RtlDuplicateUnicodeStringRVA = 0;
-    ULONG memsetRVA = 0;
-	for(int i=0;i<ExportDir->NumberOfNames;i++){
-		if(strcmp((LPCSTR)(Buffer+RvaToFoa(ntHeaders, pSection, AddrNames[i])), "ObCreateObjectType") == 0){
-			ObCreateObjectTypeFOA = RvaToFoa(ntHeaders, pSection, AddrFunctions[AddrOrdinals[i]]);
-			continue;
-		}
-		if(strcmp((LPCSTR)(Buffer+RvaToFoa(ntHeaders, pSection, AddrNames[i])), "RtlInitUnicodeString") == 0){
-			RtlInitUnicodeStringRVA = AddrFunctions[AddrOrdinals[i]];
-			continue;
-		}
-		if(strcmp((LPCSTR)(Buffer+RvaToFoa(ntHeaders, pSection, AddrNames[i])), "RtlDuplicateUnicodeString") == 0){
-			RtlDuplicateUnicodeStringRVA = AddrFunctions[AddrOrdinals[i]];
-			continue;
-		}
-		if(strcmp((LPCSTR)(Buffer+RvaToFoa(ntHeaders, pSection, AddrNames[i])), "memset") == 0){
-			memsetRVA = AddrFunctions[AddrOrdinals[i]];
-			continue;
-		}
-	}
-	if(!ObCreateObjectTypeFOA || !RtlInitUnicodeStringRVA){
+	PIMAGE_SECTION_HEADER pSection = pe.sections;
+
+    ULONG ObCreateObjectTypeRVA = PeGetExportRva(&pe, "ObCreateObjectType");
+    ULONG RtlInitUnicodeStringRVA = PeGetExportRva(&pe, "RtlInitUnicodeString");
+    ULONG RtlDuplicateUnicodeStringRVA = PeGetExportRva(&pe, "RtlDuplicateUnicodeString");
+    ULONG memsetRVA = PeGetExportRva(&pe, "memset");
+
+	if(!ObCreateObjectTypeRVA || !RtlInitUnicodeStringRVA){
 		VirtualFree(Buffer, 0, MEM_RELEASE);
 		return FALSE;
 	}
 	
 	ULONG ObCreateObjectTypeExRVA = 0;
-	for(PBYTE i=Buffer+ObCreateObjectTypeFOA;i<Buffer+ObCreateObjectTypeFOA+0x20;i++){
+	for(PBYTE i=Buffer+ObCreateObjectTypeRVA;i<Buffer+ObCreateObjectTypeRVA+0x20;i++){
 		if(*(PULONG)i == 0xe8c93345){
-			ObCreateObjectTypeExRVA = (ULONG)(*(PLONG)(i+4)+FoaToRva(ntHeaders, pSection, i-Buffer)+8);
+			ObCreateObjectTypeExRVA = (ULONG)(*(PLONG)(i+4)+i-Buffer+8);
 			break;
-			//printf("0x%X 0x%X\n", ObCreateObjectTypeExRVA, FoaToRva(ntHeaders, pSection, i-Buffer));
-		}
+        }
 	}
 
-	ULONG64 KernelBase = ntHeaders->OptionalHeader.ImageBase;
+	ULONG64 KernelBase = pe.ntHeaders->OptionalHeader.ImageBase;
 
-    static uint8_t stack_mem[STACK_SIZE]; 	// 放静态区，避免爆栈
+    uint8_t *stack_mem = (uint8_t*)malloc(STACK_SIZE); 	// 放静态区，避免爆栈
 
-    static CPU cpu;
-    memset(&cpu, 0, sizeof(CPU));
-    cpu.host_stack = stack_mem;                        // 映射到主机的栈缓冲区
-    cpu.stack_low = KERNEL_STACK_BASE;                  // 0xC000000000000000
-    cpu.stack_high = KERNEL_STACK_BASE + STACK_SIZE;     // 0xC000000000010000
+    CPU *cpu = (CPU*)malloc(sizeof(CPU));
+    memset(cpu, 0, sizeof(CPU));
+    cpu->host_stack = stack_mem;                        // 映射到主机的栈缓冲区
+    cpu->stack_low = KERNEL_STACK_BASE;                  // 0xC000000000000000
+    cpu->stack_high = KERNEL_STACK_BASE + STACK_SIZE;     // 0xC000000000010000
 
-    cpu.call_hooks[cpu.n_call_hooks++] = (CallHook){
-        KernelBase + ObCreateObjectTypeExRVA,
-        [] (CPU* cpu) {
-            // ---------- 打印 RCX 指向的 UNICODE_STRING 及其字符串 ----------
-            ULONG64 rcx = readRegister(cpu, ZYDIS_REGISTER_RCX, 8);
-            printf("[ObCreateObjectTypeEx] RCX=0x%llX Called at 0x%llX\n", (unsigned long long)rcx, cpu->rip);
-
-            if (rcx) {
-                UNICODE_STRING us = {0};
-                if (readVirtualMemory(cpu, rcx, sizeof(us), &us)) {
-                    printf("  UNICODE_STRING { Length=0x%X, MaximumLength=0x%X, Buffer=0x%llX }\n",
-                        us.Length, us.MaximumLength, (unsigned long long)us.Buffer);
-
-                    if (us.Buffer && us.Length > 0) {
-                        // 限长防止读到非字符串区域后被 %ls 拉爆
-                        UINT maxBytes = us.Length;
-                        if (maxBytes > 256 * sizeof(WCHAR)) maxBytes = 256 * sizeof(WCHAR);
-                        WCHAR wbuf[257] = {0};
-                        if (readVirtualMemory(cpu, (ULONG64)us.Buffer, maxBytes, wbuf)) {
-                            wbuf[maxBytes / sizeof(WCHAR)] = L'\0';
-                            // MSVC 下 printf 的 %ls 即宽字符串（等价 C99 的 %ls）
-                            printf("  TypeName = \"%ls\"\n", wbuf);
-                        } else {
-                            printf("  [ERR] read UNICODE_STRING.Buffer @0x%llX failed\n",
-                                (unsigned long long)us.Buffer);
-                        }
-                    } else {
-                        printf("  TypeName = <NULL or empty>\n");
-                    }
-                } else {
-                    printf("  [ERR] read UNICODE_STRING @0x%llX failed\n",
-                        (unsigned long long)rcx);
-                }
-            }
-
-            ULONG64 rdx = readRegister(cpu, ZYDIS_REGISTER_RDX, 8);
-            printf("[ObCreateObjectTypeEx] RDX=0x%llX\n", (unsigned long long)rdx);
-
-            // ---------- dump [RDX+0x30] 起连续 8 个 ULONG64 ----------
-            printf("  Dump [RDX+0x30 .. RDX+0x70], 8 x ULONG64:\n");
-            for (int k = 0; k < 8; ++k) {
-                ULONG64 addr = rdx + 0x30 + (ULONG64)k * 8;
-                ULONG64 v    = 0;
-                if (readVirtualMemory(cpu, addr, sizeof(v), &v))
-                    printf("    [RDX+0x%02X] = 0x%016llX\n", 0x30 + k * 8, (unsigned long long)v);
-                else
-                    printf("    [RDX+0x%02X] = <read failed>\n", 0x30 + k * 8);
-            }
-        }
+    cpu->call_hooks[cpu->n_call_hooks++] = (CallHook){
+        KernelBase + ObCreateObjectTypeExRVA, SimObCreateObjectTypeEx
     };
 
-    cpu.call_hooks[cpu.n_call_hooks++] = (CallHook){
+    cpu->call_hooks[cpu->n_call_hooks++] = (CallHook){
         KernelBase + memsetRVA,
         [] (CPU* cpu) {
             ULONG64 dest = readRegister(cpu, ZYDIS_REGISTER_RCX, 8);
@@ -370,7 +256,7 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
         }
     };
 
-    cpu.call_hooks[cpu.n_call_hooks++] = (CallHook){ KernelBase + RtlInitUnicodeStringRVA, [] (CPU* cpu){
+    cpu->call_hooks[cpu->n_call_hooks++] = (CallHook){ KernelBase + RtlInitUnicodeStringRVA, [] (CPU* cpu){
         ULONG64 destAddr = readRegister(cpu, ZYDIS_REGISTER_RCX, 8);
         ULONG64 srcAddr  = readRegister(cpu, ZYDIS_REGISTER_RDX, 8);
 
@@ -411,19 +297,19 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
                 us.Length, us.MaximumLength);
     }};
 
-    cpu.ntHeaders = ntHeaders;
-    cpu.ImageBuffer = Buffer;
-    cpu.fullVirtualStart = KernelBase;
-    cpu.fullVirtualSize = 0x20000000;
+    cpu->ntHeaders = pe.ntHeaders;
+    cpu->ImageBuffer = Buffer;
+    cpu->fullVirtualStart = KernelBase;
+    cpu->fullVirtualSize = 0x20000000;
 
     PIMAGE_SECTION_HEADER pEachSection = pSection;
     PBYTE pLastTarget = 0;
-	for (int s = 0; s < ntHeaders->FileHeader.NumberOfSections; s++, pEachSection++) {
+	for (int s = 0; s < pe.ntHeaders->FileHeader.NumberOfSections; s++, pEachSection++) {
 		if (pEachSection->SizeOfRawData == 0) continue;
 		if (!(pEachSection->Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
 
-        PBYTE sectionStart = Buffer + pEachSection->PointerToRawData;
-        PBYTE sectionEnd = sectionStart + pEachSection->SizeOfRawData;
+        PBYTE sectionStart = Buffer + pEachSection->VirtualAddress;
+        PBYTE sectionEnd = sectionStart + pEachSection->Misc.VirtualSize;
 
         //uNameRVA = sectionStart - Buffer - pEachSection->PointerToRawData + pEachSection->VirtualAddress;
         LONG Pattern = ObCreateObjectTypeExRVA - pEachSection->VirtualAddress - 5;
@@ -431,23 +317,25 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
         for (PBYTE i=sectionStart;i<sectionEnd-4;i++){
             if (*(PLONG)(i+1) == Pattern){
                 if (*i == 0xe8){
-					if ((ULONG)(i - Buffer - ObCreateObjectTypeFOA) < 0x20) {
+					if ((ULONG)(i - Buffer - ObCreateObjectTypeRVA) < 0x20) {
                         Pattern--;
                         continue;
                     }
                     //printf("\ncalling at 0x%X ", FoaToRva(ntHeaders, pSection, i-Buffer));
 					
-                    QueryProcedures(&cpu, i, FoaToRva(ntHeaders, pSection, i-Buffer), Buffer, ntHeaders, pSection, KernelBase);
+                    QueryProcedures(cpu, i, i-Buffer, Buffer, pe.ntHeaders, pSection, KernelBase, &pe);
                 }
             }
 
             Pattern--;
         }
     }
+
+    free(stack_mem);
 	
 	ULONG SeDefaultObjectMethodRVA = 0;
 	PBYTE SeDefault = 0;
-	PBYTE pObCreateObjectTypeEx = Buffer + RvaToFoa(ntHeaders, pSection, ObCreateObjectTypeExRVA);
+	PBYTE pObCreateObjectTypeEx = Buffer + ObCreateObjectTypeExRVA;
 	for(PBYTE i=pObCreateObjectTypeEx;i<pObCreateObjectTypeEx+0x1000;i++){
 		if(*(PULONG)i == 0x98838948 && *(PUSHORT)(i+4) == 0x0 && *(PUCHAR)(i+6) == 0x0){
 			SeDefault = i;
@@ -457,8 +345,7 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
 	ULONG64 SeDefaultObjectMethod = 0;
 	for(PBYTE i=SeDefault;i>(SeDefault-0x40);i--){
 		if(*(PUSHORT)i == 0x8d48 && *(PUCHAR)(i+2) == 0x05){
-			SeDefaultObjectMethodRVA = (ULONG)(*(PLONG)(i+3)+FoaToRva(ntHeaders, pSection, i-Buffer)+7);
-			//printf("0x%X\n", SeDefaultObjectMethodRVA);
+			SeDefaultObjectMethodRVA = (ULONG)(*(PLONG)(i+3)+i-Buffer+7);
 			SeDefaultObjectMethod = SeDefaultObjectMethodRVA + qsinf.KernelBase;
 		}
 	}
@@ -494,36 +381,16 @@ BOOL GetOriginSSSDTData(){
 		return FALSE;
 	}
 	
-	PBYTE Buffer = (PBYTE)VirtualAlloc(NULL, fileSize, MEM_COMMIT, PAGE_READWRITE);
-	if (!Buffer){
-		CloseHandle(hFile);
-		return FALSE;
-	}
-	
-	DWORD bytesRead;
-	if(!ReadFile(hFile, Buffer, fileSize, &bytesRead, NULL)){
-		CloseHandle(hFile);
-		VirtualFree(Buffer, 0, MEM_RELEASE);
-		return FALSE;
-	}
-	
+	PBYTE Buffer = (PBYTE)LoadPeImage(hFile);
 	CloseHandle(hFile);
+    if (!Buffer) {
+        return FALSE;
+    }
 	
-	PIMAGE_DOS_HEADER dosHeader = (PIMAGE_DOS_HEADER)Buffer;
-	if (dosHeader->e_magic != IMAGE_DOS_SIGNATURE){
-		VirtualFree(Buffer, 0, MEM_RELEASE);
-		return FALSE;
-	}
+	PE_DESCRIPTOR pe;
+    PeParse(&pe, Buffer);
 	
-	PIMAGE_NT_HEADERS64 ntHeaders = (PIMAGE_NT_HEADERS64)(Buffer + dosHeader->e_lfanew);
-	if (ntHeaders->Signature != IMAGE_NT_SIGNATURE){
-		VirtualFree(Buffer, 0, MEM_RELEASE);
-		return FALSE;
-	}
-	
-	PIMAGE_SECTION_HEADER pSection = IMAGE_FIRST_SECTION(ntHeaders);
-	
-	INT8* pDriverEntry = (INT8*)(Buffer + RvaToFoa(ntHeaders, pSection, ntHeaders->OptionalHeader.AddressOfEntryPoint));
+	INT8* pDriverEntry = (INT8*)(Buffer + pe.ntHeaders->OptionalHeader.AddressOfEntryPoint);
 	PULONG64 W32pServiceTable = NULL;
 	for(INT8* i=pDriverEntry;i<pDriverEntry + 0x500;i++){		// 从DriverEntry开始搜索w32pServiceTable的引用 0x500字节即可
 		UINT8 v0 = *i;
@@ -541,8 +408,8 @@ BOOL GetOriginSSSDTData(){
 			if(1){
 				INT32 v13 = *(PDWORD)(i+13);
 				INT32 v3 = *(PDWORD)(i+3);
-				DWORD W32pServiceTableRVA = v3 + FoaToRva(ntHeaders, pSection, (DWORD)(i - (INT8*)Buffer)) + 7;
-				W32pServiceTable = (PULONG64)(Buffer + RvaToFoa(ntHeaders, pSection, W32pServiceTableRVA));
+				DWORD W32pServiceTableRVA = v3 + i - (INT8*)Buffer + 7;
+				W32pServiceTable = (PULONG64)(Buffer + W32pServiceTableRVA);
 				break;
 			}
 		}
@@ -554,7 +421,7 @@ BOOL GetOriginSSSDTData(){
 	}
 	
 	for(int i=0;i<SSSDT_NUMBERS;i++){
-		OriginSSSDTData[i] = W32pServiceTable[i] - ntHeaders->OptionalHeader.ImageBase + qsinf.Win32kBase;
+		OriginSSSDTData[i] = W32pServiceTable[i] - pe.ntHeaders->OptionalHeader.ImageBase + qsinf.Win32kBase;
 	}
 	
 	VirtualFree(Buffer, 0, MEM_RELEASE);

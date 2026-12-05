@@ -1236,7 +1236,7 @@ const char* sssdtfunc[SSSDT_NUMBERS] = {
     "UserSetWindowLongPtr"
 };
 
-PROCEDURE_NAMES procedureNames[42] = {
+const PROCEDURE_NAMES procedureNames[42] = {
     {"CmpKeyObjectType",        L"Key",             {NULL, NULL, "CmpCloseKeyObject", "CmpDeleteKeyObject", "CmpParseKey", "CmpSecurityMethod", "CmpQueryKeyName", NULL}},
     {"IoFileObjectType",        L"File",            {NULL, NULL, "IopCloseFile", "IopDeleteFile", "IopParseFile", "IopGetSetSecurityObject", "IopQueryName", NULL}},
     {"IoDriverObjectType",      L"Driver",          {NULL, NULL, NULL, "IopDeleteDriver", NULL, NULL, NULL, NULL}},

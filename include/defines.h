@@ -19,7 +19,7 @@ typedef struct _PROCEDURE_NAMES {
     //char *DumpProcedure, *OpenProcedure, *CloseProcedure, *DeleteProcedure, *ParseProcedure, *SecurityProcedure, *QueryNameProcedure, *OkayToCloseProcedure;
 } PROCEDURE_NAMES, *PPROCEDURE_NAMES;
 
-extern PROCEDURE_NAMES procedureNames[42];
+extern const PROCEDURE_NAMES procedureNames[42];
 extern ULONG64 procedureVAs[42][8];
 
 /* 存放 n 个位需要多少字节 */

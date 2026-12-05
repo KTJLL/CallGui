@@ -14,14 +14,10 @@ static inline int WithinStack(CPU* cpu, ULONG64 addr, ULONG64 size){
 
 static BOOL readVirtualHost(CPU* cpu, ULONG64 addr, UINT size, PVOID Buffer){
 	PIMAGE_NT_HEADERS64 ntHeader = cpu->ntHeaders;
-	ULONG Foa = RvaToFoa(ntHeader, IMAGE_FIRST_SECTION(ntHeader), \
-						addr - ntHeader->OptionalHeader.ImageBase);
-	if (Foa != 0){
-		memcpy(Buffer, cpu->ImageBuffer+Foa, size);
-		return TRUE;
-	}
-
-	return FALSE;
+    ULONG64 ImageBase = ntHeader->OptionalHeader.ImageBase;
+    if (addr < ImageBase|| addr > ImageBase + ntHeader->OptionalHeader.SizeOfImage) return FALSE;
+    memcpy(Buffer, cpu->ImageBuffer+addr-ImageBase, size);
+	return TRUE;
 }
 
 // 查找地址对应的槽
@@ -92,6 +88,7 @@ BOOL readVirtualMemory(CPU* cpu, ULONG64 addr, UINT size, PVOID Buffer) {
 						CurBlockSize);
 				} else {
 					memset(CurBufferPtr, 0, CurBlockSize);
+                    return FALSE;
 				}
 			}
 		}
@@ -381,13 +378,13 @@ int sim_run(CPU* cpu) {
         // 2. 格式化汇编文本 (注意：传入 cpu->rip 保证 RIP 相对寻址显示正确)
         ULONG64 current_rip = cpu->rip;
         char asm_text[128];
-        //ZydisFormatterFormatInstruction(&fmt, &in, ops, in.operand_count, asm_text, sizeof(asm_text), cpu->rip, NULL);
+        ZydisFormatterFormatInstruction(&fmt, &in, ops, in.operand_count, asm_text, sizeof(asm_text), cpu->rip, NULL);
 
         // 3. 执行指令
         int done = exec_one(cpu, &in, ops);
 
         // 4. 单行日志输出
-        //SIM_LOG("#%-4d RIP=0x%llx | %-30s", n, (unsigned long long)current_rip, asm_text);
+        SIM_LOG("#%-4d RIP=0x%llx | %-30s", n, (unsigned long long)current_rip, asm_text);
 
         if (done) break;
         
