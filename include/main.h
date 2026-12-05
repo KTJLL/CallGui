@@ -66,9 +66,11 @@ enum {
 
 #define UM_INITTHREADS (WM_USER+1)
 
+#ifndef CTL_CODE
 #define CTL_CODE( DeviceType, Function, Method, Access ) (                 \
         ((DeviceType) << 16) | ((Access) << 14) | ((Function) << 2) | (Method) \
                                                          )
+#endif
 
 #define FILE_DEVICE_UNKNOWN             0x00000022
 #define METHOD_BUFFERED                 0
