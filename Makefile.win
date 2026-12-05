@@ -29,7 +29,7 @@ MKDIR    = mkdir -p
 all: $(BIN)
 
 $(BIN): $(ALL_OBJS)
-	$(CPP) $(ALL_OBJS) -o "$(BIN)" $(LIBS) -flto
+	$(CPP) $(ALL_OBJS) -o "$(BIN)" $(LIBS) -flto=auto
 
 # 保留 src 相对路径到 build 下
 $(BUILD)/%.o: src/%.cpp
