@@ -38,6 +38,7 @@ struct CPU {
     ZydisRegisterContext regs;
     ULONG64 rip;
     
+    ULONG64 realCodeBase;        // 实际代码地址
     ULONG64 virtualCodeBase;     // 虚拟代码地址
     const uint8_t* codeBuffer;    // 实际代码缓冲区
     size_t   codeSize;     // 代码大小

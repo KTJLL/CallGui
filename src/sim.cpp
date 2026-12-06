@@ -294,7 +294,7 @@ static int exec_one(CPU* cpu, const ZydisDecodedInstruction* instruction, const 
             }
             break;
         
-        case ZYDIS_MNEMONIC_JMP:
+        /*case ZYDIS_MNEMONIC_JMP:
             if (operand_count >= 1) {
                 // 如果是 IMMEDIATE（相对跳转）
                 if (operands[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {
@@ -307,7 +307,7 @@ static int exec_one(CPU* cpu, const ZydisDecodedInstruction* instruction, const 
                     next_rip = operandDataRead(cpu, instruction, &operands[0]);
                 }
             }
-            break;
+            break;*/
 
         case ZYDIS_MNEMONIC_CALL:
             if (operand_count >= 1) {
@@ -334,7 +334,8 @@ static int exec_one(CPU* cpu, const ZydisDecodedInstruction* instruction, const 
 
         case ZYDIS_MNEMONIC_RET:
             cpu->rip = next_rip;
-            return 1; // 结束模拟
+            //return 1; // 结束模拟
+            return 0;
 
         default: 
             break;

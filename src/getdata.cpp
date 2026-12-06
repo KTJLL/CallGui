@@ -8,6 +8,33 @@
 #include "sim.h"
 #include "pe.h"
 
+void hexdump(const void *data, size_t len)
+{
+    const unsigned char *p = (const unsigned char *)data;
+
+    for (size_t i = 0; i < len; i += 16) {
+        /* 1. 偏移 */
+        printf("%08zx  ", i);
+
+        /* 2. 十六进制部分 */
+        for (size_t j = 0; j < 16; j++) {
+            if (i + j < len)
+                printf("%02x ", p[i + j]);
+            else
+                printf("   ");          /* 不足的用空格补 */
+            if (j == 7) printf(" ");    /* 中间多一个空格，方便眼睛分组 */
+        }
+
+        /* 3. ASCII 部分 */
+        printf(" |");
+        for (size_t j = 0; j < 16 && i + j < len; j++) {
+            unsigned char c = p[i + j];
+            putchar((c >= 0x20 && c <= 0x7e) ? c : '.');
+        }
+        printf("|\n");
+    }
+}
+
 static BOOL IsFuncPrologue(PBYTE p) {
     /* ---- 形式 1: push <reg>; sub rsp, imm32/imm8 ---- */
     /* push rbx/rbp/rsi/rdi 的长编码 FF F3/F5/F6/F7 + 48 81/83 EC */
@@ -77,6 +104,32 @@ void SimObCreateObjectTypeEx(CPU* cpu){
                     SIM_LOG("  [ERR] read UNICODE_STRING.Buffer @0x%llX failed\n",
                         (unsigned long long)us.Buffer);
                 }
+
+                BOOL bEscape = FALSE;
+                for (int i=0;i<42;i++){
+                    if (wcscmp(procedureNames[i].ShortName, wbuf) == 0){
+                        ULONG64 rdx = readRegister(cpu, ZYDIS_REGISTER_RDX, 8);
+                        ULONG64 procedures[8];
+                        for (int j=0;j<8;j++){
+                            if (readVirtualMemory(cpu, rdx+0x30+j*8, 8, &procedures[j])){
+                                if (procedures[j] != 0){
+                                    procedures[j] = procedures[j] - cpu->fullVirtualStart + cpu->realCodeBase;
+                                }
+                            } else {
+                                procedures[j] = 0;
+                                SIM_ERR("  Cannot access memory at 0x%llX calling at 0x%llX", rdx+0x30+j*8, cpu->rip);
+                            }
+                        }
+
+                        memcpy(&procedureVAs[i], procedures, sizeof(procedures));
+                        bEscape = TRUE;
+                        break;
+                    }
+                }
+                if (!bEscape){
+                    SIM_ERR("  Cannot match name at 0x%llX calling at 0x%llX", (ULONG64)us.Buffer, cpu->rip);
+                    //hexdump(wbuf, sizeof(wbuf));
+                }
             } else {
                 SIM_LOG("  TypeName = <NULL or empty>\n");
             }
@@ -86,7 +139,7 @@ void SimObCreateObjectTypeEx(CPU* cpu){
         }
     }
 
-    ULONG64 rdx = readRegister(cpu, ZYDIS_REGISTER_RDX, 8);
+    /*ULONG64 rdx = readRegister(cpu, ZYDIS_REGISTER_RDX, 8);
     SIM_LOG("[ObCreateObjectTypeEx] RDX=0x%llX\n", (unsigned long long)rdx);
 
     // ---------- dump [RDX+0x30] 起连续 8 个 ULONG64 ----------
@@ -98,7 +151,7 @@ void SimObCreateObjectTypeEx(CPU* cpu){
             SIM_LOG("    [RDX+0x%02X] = 0x%016llX\n", 0x30 + k * 8, (unsigned long long)v);
         else
             SIM_LOG("    [RDX+0x%02X] = <read failed>\n", 0x30 + k * 8);
-    }
+    }*/
 }
 
 BOOL QueryProcedures(CPU* cpu, PBYTE pTarget, ULONG TargetRva, PBYTE Buffer, \
@@ -221,6 +274,8 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
     cpu->host_stack = stack_mem;                        // 映射到主机的栈缓冲区
     cpu->stack_low = KERNEL_STACK_BASE;                  // 0xC000000000000000
     cpu->stack_high = KERNEL_STACK_BASE + STACK_SIZE;     // 0xC000000000010000
+
+    cpu->realCodeBase = qsinf.KernelBase;
 
     cpu->call_hooks[cpu->n_call_hooks++] = (CallHook){
         KernelBase + ObCreateObjectTypeExRVA, SimObCreateObjectTypeEx
