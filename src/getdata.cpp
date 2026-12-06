@@ -207,6 +207,9 @@ BOOL QueryProcedures(CPU* cpu, PBYTE pTarget, ULONG TargetRva, PBYTE Buffer, \
     return TRUE;
 }
 
+#define POOL_START  0xD000000000000000
+ULONG UsedPoolSize = 0;
+
 BOOL GetOriginDataFromNtOsKrnlImage() {
 	QUERY_SSDT_INFORMATION qsinf;
 	ULONG64 ssdtNumber = SSDT_NUMBERS;
@@ -251,6 +254,7 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
     ULONG RtlInitUnicodeStringRVA = PeGetExportRva(&pe, "RtlInitUnicodeString");
     ULONG RtlDuplicateUnicodeStringRVA = PeGetExportRva(&pe, "RtlDuplicateUnicodeString");
     ULONG memsetRVA = PeGetExportRva(&pe, "memset");
+    ULONG ExAllocatePoolWithTagRVA = PeGetExportRva(&pe, "ExAllocatePoolWithTag");
 
 	if(!ObCreateObjectTypeRVA || !RtlInitUnicodeStringRVA){
 		VirtualFree(Buffer, 0, MEM_RELEASE);
@@ -279,6 +283,15 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
 
     cpu->call_hooks[cpu->n_call_hooks++] = (CallHook){
         KernelBase + ObCreateObjectTypeExRVA, SimObCreateObjectTypeEx
+    };
+
+    cpu->call_hooks[cpu->n_call_hooks++] = (CallHook){
+        KernelBase + ExAllocatePoolWithTagRVA, 
+        [] (CPU* cpu) {
+            ULONG64 size  = readRegister(cpu, ZYDIS_REGISTER_RDX, 8);
+            writeRegister(cpu, ZYDIS_REGISTER_RAX, 8, POOL_START + UsedPoolSize);
+            UsedPoolSize += size;
+        }
     };
 
     cpu->call_hooks[cpu->n_call_hooks++] = (CallHook){
