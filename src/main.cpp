@@ -77,14 +77,6 @@ BOOL ShowMenu(HWND hwnd, HMENU hMenu, LPARAM lParam) {
 	return TRUE;
 }
 
-BOOL AppendColumn(HWND hwndListView, LPLVCOLUMNA pColumn, LPCSTR name, INT cx) {
-	pColumn->pszText = (LPSTR)name;
-	pColumn->cx = cx;
-	SendMessage(hwndListView, LVM_INSERTCOLUMN, pColumn->iSubItem, (LPARAM)pColumn);
-	pColumn->iSubItem ++;
-	return TRUE;
-}
-
 BOOL ShowWindowWithLock(HWND hwndCur, HWND hwndTar, LPCSTR name1, LPCSTR name2, HWND hwndListView, INT iSelectItem, INT itemIndex) {
 	if (iSelectItem == -1) return FALSE;
 	ULONG64 dwID = GetDwordByISelectItem(hwndListView, iSelectItem, itemIndex);
@@ -232,9 +224,9 @@ LRESULT CALLBACK mainWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lPar
 		case WM_NOTIFY: {
 			LPNMHDR pNmh = (LPNMHDR)lParam;
 			if (pNmh->idFrom == ID_TAB_CONTROL_MAIN && pNmh->code == TCN_SELCHANGE) {
-				ShowWindow(GetDlgItem(hwnd, ID_PAGE_PROCESS), SW_HIDE);
-				ShowWindow(GetDlgItem(hwnd, ID_PAGE_KERNELHOOK), SW_HIDE);
-				HWND hwndTab = GetDlgItem(hwnd, ID_TAB_CONTROL_MAIN);
+				ShowWindow(GetWnd(ID_PAGE_PROCESS), SW_HIDE);
+				ShowWindow(GetWnd(ID_PAGE_KERNELHOOK), SW_HIDE);
+				HWND hwndTab = GetWnd(ID_TAB_CONTROL_MAIN);
 
 				int iCurrentPage = (int)SendMessage(hwndTab, TCM_GETCURSEL, 0, 0);
 				switch (ID_PAGE_BASE_MAIN + iCurrentPage) {
@@ -286,19 +278,20 @@ BOOL QuerySSDTFunctions(HWND hwndListView) {
 	USHORT index = 0;
 	DWORD dwSize;
 	USHORT hookedCount = 0;
+	lvi.pszText = Buffer;
 	while (index < SSDT_NUMBERS) {
 		lvi.iSubItem = 0;
 		sprintf(Buffer, "%d", index);
-		lvi.pszText = Buffer;
 		SendMessage(hwndListView, LVM_INSERTITEM, 0, (LPARAM)&lvi);
+
 		lvi.iSubItem ++;
 		sprintf(Buffer, "Nt%s", ssdtfunc[index]);
-		lvi.pszText = Buffer;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 		lvi.iSubItem ++;
 		sprintf(Buffer, "0x%016llX", OriginSSDTData[index]);
-		lvi.pszText = Buffer;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 		lvi.iSubItem ++;
 		if (pQsin.Addrs[index] != OriginSSDTData[index]) {
 			strcpy(Buffer, "ssdt hook");
@@ -306,12 +299,12 @@ BOOL QuerySSDTFunctions(HWND hwndListView) {
 		} else {
 			strcpy(Buffer, "-");
 		}
-		lvi.pszText = Buffer;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 		lvi.iSubItem ++;
 		sprintf(Buffer, "0x%016llX", pQsin.Addrs[index]);
-		lvi.pszText = Buffer;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 		index++;
 		lvi.iItem ++;
 	}
@@ -340,19 +333,20 @@ BOOL QuerySSSDTFunctions(HWND hwndListView) {
 	USHORT index = 0;
 	DWORD dwSize;
 	USHORT hookedCount = 0;
+	lvi.pszText = Buffer;
 	while (index < SSSDT_NUMBERS) {
 		lvi.iSubItem = 0;
 		sprintf(Buffer, "%d", index);
-		lvi.pszText = Buffer;
 		SendMessage(hwndListView, LVM_INSERTITEM, 0, (LPARAM)&lvi);
+
 		lvi.iSubItem ++;
 		sprintf(Buffer, "Nt%s", sssdtfunc[index]);
-		lvi.pszText = Buffer;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 		lvi.iSubItem ++;
 		sprintf(Buffer, "0x%016llX", OriginSSSDTData[index]);
-		lvi.pszText = Buffer;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 		lvi.iSubItem ++;
 		if (pQsin.Addrs[index] != OriginSSSDTData[index]) {
 			strcpy(Buffer, "ssdt hook");
@@ -360,11 +354,10 @@ BOOL QuerySSSDTFunctions(HWND hwndListView) {
 		} else {
 			strcpy(Buffer, "-");
 		}
-		lvi.pszText = Buffer;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 		lvi.iSubItem ++;
 		sprintf(Buffer, "0x%016llX", pQsin.Addrs[index]);
-		lvi.pszText = Buffer;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 		//printf("Nt%s 0x%016llx\n", sssdtfunc[index], pQsin.Addrs[index]);
 		index++;
@@ -418,18 +411,23 @@ BOOL QueryObjectHook(HWND hwndListView){
 			lvi.iSubItem = 0;
 			strcpy(Buffer, "-");
 			SendMessage(hwndListView, LVM_INSERTITEM, 0, (LPARAM)&lvi);
+
 			lvi.iSubItem ++;
 			sprintf(Buffer, "-");
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 			lvi.iSubItem ++;
 			strcpy(Buffer, "ObjectType_Callback");
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 			lvi.iSubItem ++;
 			sprintf(Buffer, "0x%016llX", Addr);
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 			lvi.iSubItem ++;
 			sprintf(Buffer, "PsProcessType");
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 			index++;
 			lvi.iItem ++;
 		}
@@ -462,9 +460,11 @@ BOOL QueryObjectHook(HWND hwndListView){
 			}
 			lvi.iSubItem = 0;
 			SendMessage(hwndListView, LVM_INSERTITEM, 0, (LPARAM)&lvi);
+
 			lvi.iSubItem ++;
 			sprintf(Buffer, "0x%016llX", (ULONG64)procedureVAs[index][i]);
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 			lvi.iSubItem ++;
 			ULONG64 CurProcedure = qOpin->infos[TargetObjectIndex].ObjectProcedures[i];
 			if (CurProcedure == procedureVAs[index][i]) {
@@ -474,12 +474,15 @@ BOOL QueryObjectHook(HWND hwndListView){
 				ObjectHookCount ++;
 			}
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 			lvi.iSubItem ++;
 			sprintf(Buffer, "0x%016llX", CurProcedure);
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 			lvi.iSubItem ++;
 			sprintf(Buffer, procedureNames[index].ObjectName);
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 			lvi.iItem ++;
 		}
 	}
@@ -514,7 +517,7 @@ LRESULT CALLBACK WndPageSSDTProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM 
 		case WM_COMMAND: {
 			switch (LOWORD(wParam)) {
 				case MENU_REFRESH: {
-					HWND hSSDTListView = GetDlgItem(hwnd, ID_SSDT_LISTVIEW);
+					HWND hSSDTListView = GetWnd(ID_SSDT_LISTVIEW);
 					QuerySSDTFunctions(hSSDTListView);
 					break;
 				}
@@ -548,7 +551,7 @@ LRESULT CALLBACK WndPageSSSDTProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM
 		case WM_COMMAND: {
 			switch (LOWORD(wParam)) {
 				case MENU_REFRESH: {
-					HWND hSSSDTListView = GetDlgItem(hwnd, ID_SSSDT_LISTVIEW);
+					HWND hSSSDTListView = GetWnd(ID_SSSDT_LISTVIEW);
 					QuerySSSDTFunctions(hSSSDTListView);
 					break;
 				}
@@ -566,7 +569,7 @@ LRESULT CALLBACK WndPageObjectHook(HWND hwnd, UINT Message, WPARAM wParam, LPARA
 	switch (Message) {
 		case WM_NOTIFY: {
 			LPNMHDR pNmh = (LPNMHDR)lParam;
-			if (pNmh->idFrom == ID_PAGE_KERNELHOOK && pNmh->code == NM_RCLICK) {
+			if (pNmh->idFrom == ID_PAGE_OBJHOOK && pNmh->code == NM_RCLICK) {
 				HMENU hMenu = CreatePopupMenu();
 				AppendMenu(hMenu, MF_STRING, MENU_REFRESH, "刷新");
 				AppendMenu(hMenu, MF_SEPARATOR, 0, "");
@@ -582,7 +585,7 @@ LRESULT CALLBACK WndPageObjectHook(HWND hwnd, UINT Message, WPARAM wParam, LPARA
 		case WM_COMMAND: {
 			switch (LOWORD(wParam)) {
 				case MENU_REFRESH: {
-					HWND hObjectHookListView = GetDlgItem(hwnd, ID_OBJHOOK_LISTVIEW);
+					HWND hObjectHookListView = GetWnd(ID_OBJHOOK_LISTVIEW);
 					QuerySSSDTFunctions(hObjectHookListView);
 					break;
 				}
@@ -601,19 +604,9 @@ LRESULT CALLBACK WndPageKernelHookProc(HWND hwnd, UINT Message, WPARAM wParam, L
 		case WM_NOTIFY: {
 			LPNMHDR pNmh = (LPNMHDR)lParam;
 			if (pNmh->idFrom == ID_TAB_CONTROL_KERNELHOOK && pNmh->code == TCN_SELCHANGE) {
-				ShowWindow(GetDlgItem(hwnd, ID_PAGE_SSDT), SW_HIDE);
-				ShowWindow(GetDlgItem(hwnd, ID_PAGE_SSSDT), SW_HIDE);
-				ShowWindow(GetDlgItem(hwnd, ID_PAGE_OBJHOOK), SW_HIDE);
-				HWND hwndTab = GetDlgItem(hwnd, ID_TAB_CONTROL_KERNELHOOK);
+				HWND hwndTab = GetWnd(ID_TAB_CONTROL_KERNELHOOK);
 
 				int iCurrentPage = (int)SendMessage(hwndTab, TCM_GETCURSEL, 0, 0);
-				/*if (iCurrentPage + ID_PAGE_BASE_KERNELHOOK == ID_PAGE_SSDT) {
-					//ChoseSsdtPage = TRUE;
-					QuerySSDTFunctions(GetDlgItem(GetDlgItem(hwnd, ID_PAGE_SSDT), ID_SSDT_LISTVIEW));
-				} else {
-					//ChoseSsdtPage = FALSE;
-					QuerySSSDTFunctions(GetDlgItem(GetDlgItem(hwnd, ID_PAGE_SSSDT), ID_SSSDT_LISTVIEW));
-				}*/
 				switch (iCurrentPage + ID_PAGE_BASE_KERNELHOOK) {
 					case ID_PAGE_SSDT:
 						QuerySSDTFunctions(GetWnd(ID_PAGE_SSDT));
@@ -628,7 +621,7 @@ LRESULT CALLBACK WndPageKernelHookProc(HWND hwnd, UINT Message, WPARAM wParam, L
 						//TODO
 						break;
 				}
-				ShowWindow(GetDlgItem(hwnd, ID_PAGE_BASE_KERNELHOOK + iCurrentPage), SW_SHOW);
+				ShowTabPage(hwndTab, iCurrentPage);
 				break;
 			}
 			break;
@@ -667,12 +660,12 @@ LRESULT CALLBACK WndPageProcessProc(HWND hwnd, UINT Message, WPARAM wParam, LPAR
 			}
 		}
 		case WM_COMMAND: {
-			HWND hProcessListView = GetDlgItem(hwnd, ID_PROCESS_LISTVIEW);
+			HWND hProcessListView = GetWnd(ID_PROCESS_LISTVIEW);
 			int iSelectItem = SendMessage(hProcessListView, LVM_GETNEXTITEM, -1, LVNI_SELECTED);
 
 			switch (LOWORD(wParam)) {
 				case MENU_REFRESH: {
-					QueryProcess(GetDlgItem(hwnd, ID_PROCESS_LISTVIEW));
+					QueryProcess(GetWnd(ID_PROCESS_LISTVIEW));
 					break;
 				}
 				case MENU_PROCESS_TERMINATE: {
@@ -762,7 +755,7 @@ LRESULT CALLBACK WndPageProcessProc(HWND hwnd, UINT Message, WPARAM wParam, LPAR
 							break;
 						}
 						MessageBox(hwnd, "挂起进程成功", "进程", MB_OK | MB_ICONINFORMATION);
-						QueryProcess(GetDlgItem(hwnd, ID_PROCESS_LISTVIEW));
+						QueryProcess(GetWnd(ID_PROCESS_LISTVIEW));
 					}
 					break;
 				}
@@ -780,8 +773,9 @@ LRESULT CALLBACK WndPageProcessProc(HWND hwnd, UINT Message, WPARAM wParam, LPAR
 							break;
 						}
 						MessageBox(hwnd, "恢复进程成功", "进程", MB_OK | MB_ICONINFORMATION);
-						QueryProcess(GetDlgItem(hwnd, ID_PROCESS_LISTVIEW));
+						QueryProcess(GetWnd(ID_PROCESS_LISTVIEW));
 					}
+					break;
 				}
 				case MENU_THREAD_QUERY: {
 					ShowWindowWithLock(hMainWnd, hThreadWnd, "进程", "线程", hProcessListView, iSelectItem, 1);
@@ -828,28 +822,29 @@ BOOL QueryThreads(HWND hwndListView, ULONG64 pid) {
 	lvi.mask = LVIF_TEXT;
 	lvi.iItem = 0;
 	USHORT index = 0;
+	lvi.pszText = Buffer;
 	while (index < qTpin->numberOfThreads) {
 		sprintf(Buffer, "%lu", qTpin->infos[index].threadId);
 		lvi.iSubItem = 0;
-		lvi.pszText = Buffer;
 		SendMessage(hwndListView, LVM_INSERTITEM, 0, (LPARAM)&lvi);
 		sprintf(Buffer, "0x%016llX", qTpin->infos[index].ThreadEntry);
-		lvi.iSubItem = 1;
-		lvi.pszText = Buffer;
+
+		lvi.iSubItem ++;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 		sprintf(Buffer, "%ld", qTpin->infos[index].basePriority);
-		lvi.iSubItem = 2;
-		lvi.pszText = Buffer;
+
+		lvi.iSubItem ++;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 		//sprintf(Buffer, "%ld", qTpin->infos[index].State);
-		lvi.iSubItem = 3;
-		//lvi.pszText = Buffer;
+		lvi.iSubItem ++;
 		if (qTpin->infos[index].State < 10) {
 			lvi.pszText = (LPSTR)threadState[qTpin->infos[index].State];
 		} else {
 			lvi.pszText = (LPSTR)"未知状态";
 		}
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 		index++;
 		lvi.iItem++;
 	}
@@ -898,14 +893,17 @@ BOOL QueryHandles(HWND hwndListView, ULONG64 pid) {
 		sprintf(Buffer, "0x%08X", qHpin->infos[index].HandleValue);
 		lvi.iSubItem = 0;
 		SendMessage(hwndListView, LVM_INSERTITEM, 0, (LPARAM)&lvi);
+
 		sprintf(Buffer, "0x%016llX", qHpin->infos[index].ObjectAddr);
-		lvi.iSubItem = 1;
+		lvi.iSubItem ++;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+
 		sprintf(Buffer, "0x%08X", qHpin->infos[index].GrantedAccess);
-		lvi.iSubItem = 2;
+		lvi.iSubItem ++;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
+		
 		//sprintf(Buffer, "%ld", qTpin->infos[index].State);
-		lvi.iSubItem = 3;
+		lvi.iSubItem ++;
 		//lvi.pszText = Buffer;
 		/*if (qHpin->infos[index].objectType < 29){
 			lvi.pszText = (LPSTR)handleTypes[qHpin->infos[index].objectType];
@@ -951,24 +949,31 @@ BOOL CALLBACK WndEnumProc(HWND Currenthwnd, LPARAM lParam) {
 	lvi->iSubItem = 0;
 	sprintf(Buffer, "%d", currentPID);
 	SendMessage(hwnd, LVM_INSERTITEM, 0, (LPARAM)lvi);
+
 	lvi->iSubItem ++;
 	sprintf(Buffer, "%u", (ULONG64)Currenthwnd);
 	SendMessage(hwnd, LVM_SETITEM, 0, (LPARAM)lvi);
+
 	lvi->iSubItem ++;
 	sprintf(Buffer, "%d", currentTID);
 	SendMessage(hwnd, LVM_SETITEM, 0, (LPARAM)lvi);
+
 	lvi->iSubItem ++;
 	GetWindowText(Currenthwnd, Buffer, MAX_PATH);
 	SendMessage(hwnd, LVM_SETITEM, 0, (LPARAM)lvi);
+
 	lvi->iSubItem ++;
 	GetClassName(Currenthwnd, Buffer, MAX_PATH);
 	SendMessage(hwnd, LVM_SETITEM, 0, (LPARAM)lvi);
+
 	lvi->iSubItem ++;
 	sprintf(Buffer, "0x%08X", GetWindowLong(Currenthwnd, GWL_STYLE));
 	SendMessage(hwnd, LVM_SETITEM, 0, (LPARAM)lvi);
+
 	lvi->iSubItem ++;
 	sprintf(Buffer, "0x%08X", GetWindowLong(Currenthwnd, GWL_EXSTYLE));
 	SendMessage(hwnd, LVM_SETITEM, 0, (LPARAM)lvi);
+	
 	lvi->iSubItem ++;
 	RECT rect;
 	GetWindowRect(Currenthwnd, &rect);
@@ -1036,11 +1041,11 @@ LRESULT CALLBACK windowWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 			break;
 		}
 		case WM_COMMAND: {
-			HWND hWindowListView = GetDlgItem(hwnd, ID_WINDOW_LISTVIEW);
+			HWND hWindowListView = GetWnd(ID_WINDOW_LISTVIEW);
 			int iSelectItem = SendMessage(hWindowListView, LVM_GETNEXTITEM, -1, LVNI_SELECTED);
 			switch (LOWORD(wParam)) {
 				case MENU_REFRESH: {
-					QueryWindows(GetDlgItem(hwnd, ID_WINDOW_LISTVIEW), dwCurrentPID);
+					QueryWindows(hWindowListView, dwCurrentPID);
 					break;
 				}
 				/*case MENU_WINDOW_QUERY_INFORMATION: {
@@ -1167,7 +1172,7 @@ LRESULT CALLBACK windowWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 		}
 		case UM_INITTHREADS: {
 			dwCurrentPID = lParam;
-			QueryWindows(GetDlgItem(hwnd, ID_WINDOW_LISTVIEW), dwCurrentPID);
+			QueryWindows(GetWnd(ID_WINDOW_LISTVIEW), dwCurrentPID);
 			break;
 		}
 		case WM_CLOSE: {
@@ -1186,7 +1191,7 @@ LRESULT CALLBACK handleWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 	switch (Message) {
 		case UM_INITTHREADS: {
 			dwCurrentPID = lParam;
-			QueryHandles(GetDlgItem(hwnd, ID_HANDLE_LISTVIEW), dwCurrentPID);
+			QueryHandles(GetWnd(ID_HANDLE_LISTVIEW), dwCurrentPID);
 			break;
 		}
 		case WM_NOTIFY: {
@@ -1202,7 +1207,7 @@ LRESULT CALLBACK handleWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 			break;
 		}
 		case WM_COMMAND: {
-			HWND hHandleListView = GetDlgItem(hwnd, ID_HANDLE_LISTVIEW);
+			HWND hHandleListView = GetWnd(ID_HANDLE_LISTVIEW);
 			int iSelectItem = SendMessage(hHandleListView, LVM_GETNEXTITEM, -1, LVNI_SELECTED);
 
 			switch (LOWORD(wParam)) {
@@ -1240,7 +1245,7 @@ LRESULT CALLBACK threadWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 	switch (Message) {
 		case UM_INITTHREADS: {
 			dwCurrentPID = lParam;
-			QueryThreads(GetDlgItem(hwnd, ID_THREAD_LISTVIEW), dwCurrentPID);
+			QueryThreads(GetWnd(ID_THREAD_LISTVIEW), dwCurrentPID);
 			break;
 		}
 		case WM_NOTIFY: {
@@ -1260,12 +1265,12 @@ LRESULT CALLBACK threadWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 			break;
 		}
 		case WM_COMMAND: {
-			HWND hThreadListView = GetDlgItem(hwnd, ID_THREAD_LISTVIEW);
+			HWND hThreadListView = GetWnd(ID_THREAD_LISTVIEW);
 			int iSelectItem = SendMessage(hThreadListView, LVM_GETNEXTITEM, -1, LVNI_SELECTED);
 
 			switch (LOWORD(wParam)) {
 				case MENU_REFRESH: {
-					QueryThreads(GetDlgItem(hwnd, ID_THREAD_LISTVIEW), dwCurrentPID);
+					QueryThreads(GetWnd(ID_THREAD_LISTVIEW), dwCurrentPID);
 					break;
 				}
 				case MENU_THREAD_TERMINATE: {
@@ -1405,7 +1410,7 @@ LRESULT CALLBACK moduleWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 			break;
 		}
 		case WM_COMMAND: {
-			HWND hModuleListView = GetDlgItem(hwnd, ID_MODULE_LISTVIEW);
+			HWND hModuleListView = GetWnd(ID_MODULE_LISTVIEW);
 			int iSelectItem = SendMessage(hModuleListView, LVM_GETNEXTITEM, -1, LVNI_SELECTED);
 			switch (LOWORD(wParam)) {
 				case MENU_REFRESH: {
