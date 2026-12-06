@@ -50,6 +50,17 @@ ULONG64 Get64ByScannerISelectItem(HWND hwnd, int iSelectItem, int iSubItem, LPCS
 	return Data;
 }
 
+void ShowTabPage(HWND hTab, int sel)
+{
+    int n = TabCtrl_GetItemCount(hTab);
+    for (int i=0;i<n;i++) {
+        TCITEM tie = { 0 };
+        tie.mask = TCIF_PARAM;
+        if (TabCtrl_GetItem(hTab, i, &tie))
+            ShowWindow((HWND)tie.lParam, i == sel ? SW_SHOW : SW_HIDE);
+    }
+}
+
 BOOL ShowMenu(HWND hwnd, HMENU hMenu, LPARAM lParam) {
 	LPNMHDR pNmh = (LPNMHDR)(lParam);
 	LPNMITEMACTIVATE pia = (LPNMITEMACTIVATE)lParam;
@@ -228,25 +239,17 @@ LRESULT CALLBACK mainWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lPar
 				int iCurrentPage = (int)SendMessage(hwndTab, TCM_GETCURSEL, 0, 0);
 				switch (ID_PAGE_BASE_MAIN + iCurrentPage) {
 					case ID_PAGE_PROCESS: {
-						QueryProcess(GetDlgItem(GetDlgItem(hwnd, ID_PAGE_PROCESS), ID_PROCESS_LISTVIEW));
+						QueryProcess(GetWnd(ID_PROCESS_LISTVIEW));
 						break;
 					}
 					case ID_PAGE_KERNELHOOK: {
-						SendMessage(GetDlgItem(GetDlgItem(hwnd, ID_PAGE_KERNELHOOK), ID_TAB_CONTROL_KERNELHOOK), TCM_SETCURSEL, 0, 0);
-						QuerySSDTFunctions(
-							GetDlgItem(
-								GetDlgItem(
-									GetDlgItem(
-										hwnd, 
-										ID_PAGE_KERNELHOOK), 
-									ID_PAGE_SSDT), 
-							ID_SSDT_LISTVIEW)
-						);
+						SendMessage(GetWnd(ID_TAB_CONTROL_KERNELHOOK), TCM_SETCURSEL, 0, 0);
+						QuerySSDTFunctions(GetWnd(ID_SSDT_LISTVIEW));
 						break;
 					}
 				}
-				ShowWindow(GetDlgItem(hwnd, ID_PAGE_BASE_MAIN + iCurrentPage), SW_SHOW);
-
+				//ShowWindow(GetDlgItem(hwnd, ID_PAGE_BASE_MAIN + iCurrentPage), SW_SHOW);
+				ShowTabPage(hwndTab, iCurrentPage);
 				break;
 			}
 			break;
@@ -579,7 +582,7 @@ LRESULT CALLBACK WndPageObjectHook(HWND hwnd, UINT Message, WPARAM wParam, LPARA
 		case WM_COMMAND: {
 			switch (LOWORD(wParam)) {
 				case MENU_REFRESH: {
-					HWND hObjectHookListView = GetDlgItem(hwnd, ID_OBJECT_HOOK_LISTVIEW);
+					HWND hObjectHookListView = GetDlgItem(hwnd, ID_OBJHOOK_LISTVIEW);
 					QuerySSSDTFunctions(hObjectHookListView);
 					break;
 				}
@@ -600,7 +603,7 @@ LRESULT CALLBACK WndPageKernelHookProc(HWND hwnd, UINT Message, WPARAM wParam, L
 			if (pNmh->idFrom == ID_TAB_CONTROL_KERNELHOOK && pNmh->code == TCN_SELCHANGE) {
 				ShowWindow(GetDlgItem(hwnd, ID_PAGE_SSDT), SW_HIDE);
 				ShowWindow(GetDlgItem(hwnd, ID_PAGE_SSSDT), SW_HIDE);
-				ShowWindow(GetDlgItem(hwnd, ID_PAGE_OBJECT_HOOK), SW_HIDE);
+				ShowWindow(GetDlgItem(hwnd, ID_PAGE_OBJHOOK), SW_HIDE);
 				HWND hwndTab = GetDlgItem(hwnd, ID_TAB_CONTROL_KERNELHOOK);
 
 				int iCurrentPage = (int)SendMessage(hwndTab, TCM_GETCURSEL, 0, 0);
@@ -613,13 +616,13 @@ LRESULT CALLBACK WndPageKernelHookProc(HWND hwnd, UINT Message, WPARAM wParam, L
 				}*/
 				switch (iCurrentPage + ID_PAGE_BASE_KERNELHOOK) {
 					case ID_PAGE_SSDT:
-						QuerySSDTFunctions(GetDlgItem(GetDlgItem(hwnd, ID_PAGE_SSDT), ID_SSDT_LISTVIEW));
+						QuerySSDTFunctions(GetWnd(ID_PAGE_SSDT));
 						break;
 					case ID_PAGE_SSSDT:
-						QuerySSSDTFunctions(GetDlgItem(GetDlgItem(hwnd, ID_PAGE_SSSDT), ID_SSSDT_LISTVIEW));
+						QuerySSSDTFunctions(GetWnd(ID_SSSDT_LISTVIEW));
 						break;
-					case ID_PAGE_OBJECT_HOOK:
-						QueryObjectHook(GetDlgItem(GetDlgItem(hwnd, ID_PAGE_OBJECT_HOOK), ID_OBJECT_HOOK_LISTVIEW));
+					case ID_PAGE_OBJHOOK:
+						QueryObjectHook(GetWnd(ID_OBJHOOK_LISTVIEW));
 						break;
 					default:
 						//TODO
@@ -1482,6 +1485,56 @@ HKEY InitReg(LPWSTR Path) {
 	return hKey;
 }
 
+static TAB_INFO g_MainTabNames[]  = {
+	{"进程", ID_PAGE_PROCESS, (LONG_PTR)WndPageProcessProc}, 
+	{"内核钩子", ID_PAGE_KERNELHOOK, (LONG_PTR)WndPageKernelHookProc}
+};
+
+static TAB_INFO g_KHookTabNames[] = {
+	{"SSDT", ID_PAGE_SSDT, (LONG_PTR)WndPageSSDTProc}, 
+	{"SSSDT", ID_PAGE_SSSDT, (LONG_PTR)WndPageSSSDTProc}, 
+	{"Object Hook", ID_PAGE_OBJHOOK, (LONG_PTR)WndPageObjectHook}
+};
+
+static COLUMN_INFO g_ProcessColumns[] = {
+    {"映像名称", 150}, {"PID", 50}, {"父进程PID", 70}, {"映像路径", 200}, {"EPROCESS", 140}
+};
+static COLUMN_INFO g_HookColumns[] = {
+    {"序号", 40}, {"函数名", 170}, {"原始函数地址", 140}, {"钩子状态", 60}, {"当前函数地址", 140}
+};
+static COLUMN_INFO g_ObjHookColumns[] = {
+    {"函数名", 170}, {"原始函数地址", 140}, {"钩子状态", 60}, {"当前函数地址", 140}, {"Object类型", 80}
+};
+static COLUMN_INFO g_ThreadColumns[] = {
+    {"TID", 100}, {"线程入口", 140}, {"优先级", 50}, {"状态", 75}
+};
+static COLUMN_INFO g_HandleColumns[] = {
+    {"句柄值", 100}, {"对象地址", 140}, {"访问权限", 100}, {"句柄类型", 100}
+};
+static COLUMN_INFO g_WindowColumns[] = {
+    {"PID", 50}, {"HWND", 60}, {"TID", 50}, {"窗口标题", 110},
+    {"窗口类名", 120}, {"窗口样式", 90}, {"拓展样式", 90}, {"宽 x 高", 130},
+};
+static COLUMN_INFO g_ModuleColumns[] = {
+    {"模块路径", 150}, {"基址", 140}, {"大小", 140},
+};
+
+TC_INFO tabControlInfo[] = {
+    { ID_TAB_CONTROL_MAIN,       ID_MAIN_WND,  	    0, 0, 640, 25, 2, g_MainTabNames, 0, 24, 640, 433},
+    { ID_TAB_CONTROL_KERNELHOOK, ID_PAGE_KERNELHOOK,0, 0, 640, 25, 3, g_KHookTabNames,0, 24, 640, 401},
+};
+
+LV_INFO listViewInfo[] = {
+    { ID_PROCESS_LISTVIEW,	ID_PAGE_PROCESS,	2, 2, 626, 401, 5, g_ProcessColumns},
+    { ID_SSDT_LISTVIEW,		ID_PAGE_SSDT,		2, 2, 626, 376, 5, g_HookColumns   },
+    { ID_SSSDT_LISTVIEW,	ID_PAGE_SSSDT, 		2, 2, 626, 376, 5, g_HookColumns   },
+    { ID_OBJHOOK_LISTVIEW,	ID_PAGE_OBJHOOK, 	2, 2, 626, 376, 5, g_ObjHookColumns},
+    { ID_THREAD_LISTVIEW,	ID_THREAD_WND,		0, 0, 395, 475, 4, g_ThreadColumns },
+    { ID_HANDLE_LISTVIEW,   ID_HANDLE_WND,		0, 0, 495, 272, 4, g_HandleColumns },
+    { ID_WINDOW_LISTVIEW,   ID_WINDOW_WND,		0, 0, 695, 372, 8, g_WindowColumns },
+    { ID_MODULE_LISTVIEW,   ID_MODULE_WND,		0, 0, 495, 475, 3, g_ModuleColumns },
+};
+
 bool InitWindow(PMSG msg, HINSTANCE hInstance, time_t startTime, time_t eachTime){
 	WNDCLASS mainWndClass, threadWndClass, handleWndClass, windowWndClass, moduleWndClass;
 	HWND mainHwnd;
@@ -1520,167 +1573,97 @@ bool InitWindow(PMSG msg, HINSTANCE hInstance, time_t startTime, time_t eachTime
 		return false;
 	}
 	hMainWnd = mainHwnd;
-	
-	LVCOLUMN lvc;
-	lvc.mask = LVCF_FMT | LVCF_WIDTH | LVCF_TEXT | LVCF_SUBITEM;
-	lvc.fmt = LVCFMT_LEFT;
-	lvc.iSubItem = 0;
-	
-	// main create
-	HWND hwndMainTab = CreateWindowEx(0, WC_TABCONTROL, NULL, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TCS_MULTISELECT,
-	                              0, 0, 640, 25, mainHwnd, (HMENU)ID_TAB_CONTROL_MAIN, hInstance, NULL);
-	SendMessage(hwndMainTab, WM_SETFONT, (WPARAM)Font, TRUE);
-	
-	TCITEM tie = { 0 };
-	tie.mask = TCIF_TEXT;
-	
-	tie.pszText = (LPSTR)"进程";
-	SendMessage(hwndMainTab, TCM_INSERTITEM, 0, (LPARAM)&tie);
-	tie.pszText = (LPSTR)"内核钩子";
-	SendMessage(hwndMainTab, TCM_INSERTITEM, 1, (LPARAM)&tie);
-	
+	SetWnd(ID_MAIN_WND, hMainWnd);
+
 	hInfoTextWnd = CreateWindowEx(WS_EX_CLIENTEDGE, WC_EDIT, "", WS_CHILD | WS_VISIBLE | ES_READONLY, 2, 427, 626, 20, mainHwnd, \
 	                              (HMENU)ID_INFO_TEXT, hInstance, NULL);
 	SendMessage(hInfoTextWnd, WM_SETFONT, (WPARAM)Font, TRUE);
 
-	HWND hwndPageProcess = CreateWindowEx(0, WC_STATIC, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
-		  	                              0, 24, 640, 433, mainHwnd, (HMENU)ID_PAGE_PROCESS, hInstance, NULL);
-	SetWindowLongPtr(hwndPageProcess, GWLP_WNDPROC, (LONG_PTR)WndPageProcessProc);
-	
-	// PageProcess create
-	HWND hwndProcessListView = CreateWindowEx(WS_EX_CLIENTEDGE, WC_LISTVIEW, "", WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SHOWSELALWAYS,
-			                                   2, 2, 626, 401, hwndPageProcess, (HMENU)ID_PROCESS_LISTVIEW, hInstance, NULL);
-	SendMessage(hwndProcessListView, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-	SendMessage(hwndProcessListView, WM_SETFONT, (WPARAM)Font, TRUE);
-
-	AppendColumn(hwndProcessListView, &lvc, "映像名称", 150);
-	AppendColumn(hwndProcessListView, &lvc, "PID", 50);
-	AppendColumn(hwndProcessListView, &lvc, "父进程PID", 70);
-	AppendColumn(hwndProcessListView, &lvc, "映像路径", 200);
-	AppendColumn(hwndProcessListView, &lvc, "EPROCESS", 140);
-
-	QueryProcess(hwndProcessListView);	// 仅此一个在WM_CREATE中初始化的!
-	
-	// PageKernelHook create
-	HWND hwndPageKernelHook = CreateWindowEx(0, WC_STATIC, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
-			                                0, 24, 640, 433, mainHwnd, (HMENU)ID_PAGE_KERNELHOOK, hInstance, NULL);
-	SetWindowLongPtr(hwndPageKernelHook, GWLP_WNDPROC, (LONG_PTR)WndPageKernelHookProc);
-	
-	HWND hwndPageKernelHookTab = CreateWindowEx(0, WC_TABCONTROL, NULL, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TCS_MULTISELECT,
-			                      0, 0, 640, 25, hwndPageKernelHook, (HMENU)ID_TAB_CONTROL_KERNELHOOK, hInstance, NULL);
-	SendMessage(hwndPageKernelHookTab, WM_SETFONT, (WPARAM)Font, TRUE);
-
-	tie.pszText = (LPSTR)"SSDT";
-	SendMessage(hwndPageKernelHookTab, TCM_INSERTITEM, 0, (LPARAM)&tie);
-	tie.pszText = (LPSTR)"SSSDT";
-	SendMessage(hwndPageKernelHookTab, TCM_INSERTITEM, 1, (LPARAM)&tie);
-	SendMessage(hwndPageKernelHookTab, TCM_SETCURSEL, 0, 0);
-	tie.pszText = (LPSTR)"Object Hook";
-	SendMessage(hwndPageKernelHookTab, TCM_INSERTITEM, 2, (LPARAM)&tie);
-
-	HWND hwndPageSSDT = CreateWindowEx(0, WC_STATIC, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
-			                            0, 24, 640, 401, hwndPageKernelHook, (HMENU)ID_PAGE_SSDT, hInstance, NULL);
-	SetWindowLongPtr(hwndPageSSDT, GWLP_WNDPROC, (LONG_PTR)WndPageSSDTProc);
-	
-	// PageSSDT create
-	HWND hwndSSDTListView = CreateWindowEx(WS_EX_CLIENTEDGE, WC_LISTVIEW, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER,
-	                            2, 2, 626, 376, hwndPageSSDT, (HMENU)ID_SSDT_LISTVIEW, hInstance, NULL);
-	SendMessage(hwndSSDTListView, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-	SendMessage(hwndSSDTListView, WM_SETFONT, (WPARAM)Font, TRUE);
-
-	AppendColumn(hwndSSDTListView, &lvc, "序号", 40);
-	AppendColumn(hwndSSDTListView, &lvc, "函数名", 170);
-	AppendColumn(hwndSSDTListView, &lvc, "原始函数地址", 140);
-	AppendColumn(hwndSSDTListView, &lvc, "钩子状态", 60);
-	AppendColumn(hwndSSDTListView, &lvc, "当前函数地址", 140);
-
-	HWND hwndPageSSSDT = CreateWindowEx(0, WC_STATIC, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
-			                            0, 24, 640, 401, hwndPageKernelHook, (HMENU)ID_PAGE_SSSDT, hInstance, NULL);
-	SetWindowLongPtr(hwndPageSSSDT, GWLP_WNDPROC, (LONG_PTR)WndPageSSSDTProc);
-	
-	// PageSSSDT create
-	HWND hwndSSSDTListView = CreateWindowEx(WS_EX_CLIENTEDGE, WC_LISTVIEW, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER,
-	                                   2, 2, 626, 376, hwndPageSSSDT, (HMENU)ID_SSSDT_LISTVIEW, hInstance, NULL);
-	SendMessage(hwndSSSDTListView, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-	SendMessage(hwndSSSDTListView, WM_SETFONT, (WPARAM)Font, TRUE);
-
-	AppendColumn(hwndSSSDTListView, &lvc, "序号", 40);
-	AppendColumn(hwndSSSDTListView, &lvc, "函数名", 170);
-	AppendColumn(hwndSSSDTListView, &lvc, "原始函数地址", 140);
-	AppendColumn(hwndSSSDTListView, &lvc, "钩子状态", 60);
-	AppendColumn(hwndSSSDTListView, &lvc, "当前函数地址", 140);
-	
-	// PageObjectHook create
-	HWND hwndPageObjectHook = CreateWindowEx(0, WC_STATIC, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
-				                0, 24, 640, 401, hwndPageKernelHook, (HMENU)ID_PAGE_OBJECT_HOOK, hInstance, NULL);
-	SetWindowLongPtr(hwndPageObjectHook, GWLP_WNDPROC, (LONG_PTR)WndPageObjectHook);
-	
-	HWND hwndObjectHookListView = CreateWindowEx(WS_EX_CLIENTEDGE, WC_LISTVIEW, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER,
-		                            2, 2, 626, 376, hwndPageObjectHook, (HMENU)ID_OBJECT_HOOK_LISTVIEW, hInstance, NULL);
-	SendMessage(hwndObjectHookListView, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-	SendMessage(hwndObjectHookListView, WM_SETFONT, (WPARAM)Font, TRUE);
-	
-	AppendColumn(hwndObjectHookListView, &lvc, "函数名", 170);
-	AppendColumn(hwndObjectHookListView, &lvc, "原始函数地址", 140);
-	AppendColumn(hwndObjectHookListView, &lvc, "钩子状态", 60);
-	AppendColumn(hwndObjectHookListView, &lvc, "当前函数地址", 140);
-	AppendColumn(hwndObjectHookListView, &lvc, "Object类型", 80);
-
 	hThreadWnd = CreateWindowEx(0, "Thread", "", WS_POPUPWINDOW | WS_CAPTION | WS_MINIMIZEBOX, \
-			                   	300, 300, 400, 300, NULL, NULL, hInstance, NULL);
+			                   	300, 300, 400, 300, hMainWnd, NULL, hInstance, NULL);
 	hHandleWnd = CreateWindowEx(0, "Handle", "", WS_POPUPWINDOW | WS_CAPTION | WS_MINIMIZEBOX, \
-			                   	300, 300, 500, 300, NULL, NULL, hInstance, NULL);
+			                   	300, 300, 500, 300, hMainWnd, NULL, hInstance, NULL);
 	hWindowWnd = CreateWindowEx(0, "Window", "", WS_POPUPWINDOW | WS_CAPTION | WS_MINIMIZEBOX, \
-			                  	300, 300, 700, 400, NULL, NULL, hInstance, NULL);
+			                  	300, 300, 700, 400, hMainWnd, NULL, hInstance, NULL);
 	hModuleWnd = CreateWindowEx(0, "Module", "", WS_POPUPWINDOW | WS_CAPTION | WS_MINIMIZEBOX, \
-	                            400, 400, 500, 300, NULL, NULL, hInstance, NULL);
-	
-	// thread create
-	HWND hwndThreadListView = CreateWindowEx(WS_EX_CLIENTEDGE, WC_LISTVIEW, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER, \
-	                                   0, 0, 395, 475, hThreadWnd, (HMENU)ID_THREAD_LISTVIEW, hInstance, NULL);
-	SendMessage(hwndThreadListView, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-	SendMessage(hwndThreadListView, WM_SETFONT, (WPARAM)Font, TRUE);
+	                            400, 400, 500, 300, hMainWnd, NULL, hInstance, NULL);
 
-	AppendColumn(hwndThreadListView, &lvc, "TID", 100);
-	AppendColumn(hwndThreadListView, &lvc, "线程入口", 140);
-	AppendColumn(hwndThreadListView, &lvc, "优先级", 50);
-	AppendColumn(hwndThreadListView, &lvc, "状态", 75);
-	
-	// handle create
-	HWND hwndHandleListView = CreateWindowEx(WS_EX_CLIENTEDGE, WC_LISTVIEW, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER, \
-	                          0, 0, 495, 272, hHandleWnd, (HMENU)ID_HANDLE_LISTVIEW, hInstance, NULL);
-	SendMessage(hwndHandleListView, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-	SendMessage(hwndHandleListView, WM_SETFONT, (WPARAM)Font, TRUE);
 
-	AppendColumn(hwndHandleListView, &lvc, "句柄值", 100);
-	AppendColumn(hwndHandleListView, &lvc, "对象地址", 140);
-	AppendColumn(hwndHandleListView, &lvc, "访问权限", 100);
-	AppendColumn(hwndHandleListView, &lvc, "句柄类型", 100);
-	
-	// window create
-	HWND hwndWindowListView = CreateWindowEx(WS_EX_CLIENTEDGE, WC_LISTVIEW, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER, \
-	                          0, 0, 695, 372, hWindowWnd, (HMENU)ID_WINDOW_LISTVIEW, hInstance, NULL);
-	SendMessage(hwndWindowListView, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-	SendMessage(hwndWindowListView, WM_SETFONT, (WPARAM)Font, TRUE);
-	
-	AppendColumn(hwndWindowListView, &lvc, "PID", 50);
-	AppendColumn(hwndWindowListView, &lvc, "HWND", 60);
-	AppendColumn(hwndWindowListView, &lvc, "TID", 50);
-	AppendColumn(hwndWindowListView, &lvc, "窗口标题", 110);
-	AppendColumn(hwndWindowListView, &lvc, "窗口类名", 120);
-	AppendColumn(hwndWindowListView, &lvc, "窗口样式", 90);
-	AppendColumn(hwndWindowListView, &lvc, "拓展样式", 90);
-	AppendColumn(hwndWindowListView, &lvc, "宽 x 高", 130);
-	
-	// module create
-	HWND hwndModuleListView = CreateWindowEx(WS_EX_CLIENTEDGE, WC_LISTVIEW, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | LVS_REPORT | LVS_SHOWSELALWAYS | WS_BORDER, \
-	                                   0, 0, 495, 475, hModuleWnd, (HMENU)ID_MODULE_LISTVIEW, hInstance, NULL);
-	SendMessage(hwndModuleListView, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
-	SendMessage(hwndModuleListView, WM_SETFONT, (WPARAM)Font, TRUE);
+	SetWnd(ID_THREAD_WND, hThreadWnd);
+	SetWnd(ID_HANDLE_WND, hHandleWnd);
+	SetWnd(ID_WINDOW_WND, hWindowWnd);
+	SetWnd(ID_MODULE_WND, hModuleWnd);
 
-	AppendColumn(hwndModuleListView, &lvc, "模块路径", 150);
-	AppendColumn(hwndModuleListView, &lvc, "基址", 140);
-	AppendColumn(hwndModuleListView, &lvc, "大小", 140);
+	for (int i=0;i<sizeof(tabControlInfo)/sizeof(TC_INFO); i++){
+		TC_INFO *tc = &tabControlInfo[i];
+
+		HWND hParent = GetWnd(tc->ParentId);
+		if (!hParent) continue;
+
+		HWND hTab = CreateWindowEx(0, WC_TABCONTROL, NULL, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | TCS_MULTISELECT,
+									tc->x, tc->y, tc->width, tc->height, hParent, \
+									(HMENU)(INT_PTR)tc->Id, hInstance, NULL);
+		SendMessage(hTab, WM_SETFONT, (WPARAM)Font, TRUE);
+
+		SetWnd(tc->Id, hTab);
+
+		TCITEM tie = { 0 };
+		tie.mask = TCIF_TEXT | TCIF_PARAM;
+		for (int j=0;j<tc->TabCount;j++){
+			TAB_INFO* ti = &tc->Tabs[j];
+
+			tie.pszText = (LPSTR)ti->Name;
+
+			HWND hPage = CreateWindowEx(0, WC_STATIC, "", WS_CHILD | WS_CLIPSIBLINGS,
+										tc->cx, tc->cy, tc->cwidth, tc->cheight, hParent, \
+										(HMENU)(INT_PTR)ti->Id, hInstance, NULL);
+			SetWindowLongPtr(hPage, GWLP_WNDPROC, ti->WndProc);
+
+			tie.lParam = (LPARAM)hPage;
+			TabCtrl_InsertItem(hTab, j, &tie);
+
+			SetWnd(ti->Id, hPage);
+		}
+
+		TabCtrl_SetCurSel(hTab, 0);
+	}
+
+	HWND hTcMain = GetWnd(ID_TAB_CONTROL_MAIN);
+	ShowTabPage(hTcMain, 0);
+
+	HWND hTcKerHook = GetWnd(ID_TAB_CONTROL_KERNELHOOK);
+	ShowTabPage(hTcKerHook, 0);
+
+	for (int i=0;i<sizeof(listViewInfo)/sizeof(LV_INFO); i++){
+		LV_INFO *lv = &listViewInfo[i];
+
+		HWND hParent = GetWnd(lv->ParentId);
+		if (!hParent) continue;
+
+		HWND hLv = CreateWindowEx(0, WC_LISTVIEW, NULL, WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SHOWSELALWAYS,
+									lv->x, lv->y, lv->width, lv->height, hParent, \
+									(HMENU)(INT_PTR)lv->Id, hInstance, NULL);
+		ListView_SetExtendedListViewStyle(hLv, LVS_EX_FULLROWSELECT | LVS_EX_GRIDLINES);
+		SendMessage(hLv, WM_SETFONT, (WPARAM)Font, TRUE);
+
+		SetWnd(lv->Id, hLv);
+
+		LVCOLUMN lvc;
+		lvc.mask = LVCF_FMT | LVCF_WIDTH | LVCF_TEXT | LVCF_SUBITEM;
+		lvc.fmt = LVCFMT_LEFT;
+		lvc.iSubItem = 0;
+		for (int j=0;j<lv->columnCount;j++){
+			COLUMN_INFO* ci = &lv->Columns[j];
+
+            lvc.iSubItem = j;
+            lvc.pszText = (LPSTR)ci->Name;
+            lvc.cx = ci->Width;
+            ListView_InsertColumn(hLv, j, &lvc);
+		}
+	}
+
+	QueryProcess(GetWnd(ID_PROCESS_LISTVIEW));
+
 	return true;
 }
 
@@ -1688,30 +1671,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 	//puts("Main program start!");
 	
 	time_t startTime = clock(), eachTime = clock();
-	
-	CHAR errorBuffer[MAX_PATH];
-
-	/*PSID administratorGroup = NULL;
-	BOOL isAdmin;
-	SID_IDENTIFIER_AUTHORITY SIDAuthNT = SECURITY_NT_AUTHORITY;
-
-	if (!AllocateAndInitializeSid(&SIDAuthNT, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS, \
-		0, 0, 0, 0, 0, 0, &administratorGroup)){
-		sprintf(errorBuffer, "环境验证失败2! 错误码: %d", GetLastError());
-		MessageBox(NULL, errorBuffer, "", MB_OK | MB_ICONERROR);
-		return 0;
-	}
-
-	if (!CheckTokenMembership(NULL, administratorGroup, &isAdmin)){
-		sprintf(errorBuffer, "环境验证失败3! 错误码: %d", GetLastError());
-		MessageBox(NULL, errorBuffer, "", MB_OK | MB_ICONERROR);
-		return 0;
-	}
-
-	if (!isAdmin){
-		MessageBox(NULL, "请以管理员权限运行此程序!", "", MB_OK | MB_ICONERROR);
-		return 0;
-	}*/
 
 	HMODULE hNtdll = GetModuleHandle("ntdll.dll");
 
@@ -1729,28 +1688,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 	printf("[ INIT ] Load function done. Use %.0f ms\n", difftime(clock(), eachTime));
 	eachTime = clock();
 
-	/*HANDLE hToken;
-	if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &hToken)) {
-		sprintf(errorBuffer, "提权失败1! 错误码: %d", GetLastError());
-		MessageBox(NULL, errorBuffer, "", MB_OK | MB_ICONERROR);
-		return 0;
-	}
-
-	TOKEN_PRIVILEGES tkp;
-	if (!LookupPrivilegeValueA(NULL, SE_LOAD_DRIVER_NAME, &tkp.Privileges[0].Luid)) {
-		sprintf(errorBuffer, "提权失败2! 错误码: %d", GetLastError());
-		MessageBox(NULL, errorBuffer, "", MB_OK | MB_ICONERROR);
-		return 0;
-	}
-
-	tkp.PrivilegeCount = 1;
-	tkp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-
-	if (!AdjustTokenPrivileges(hToken, FALSE, &tkp, 0, NULL, NULL)) {
-		sprintf(errorBuffer, "提权失败3! 错误码: %d", GetLastError());
-		MessageBox(NULL, errorBuffer, "", MB_OK | MB_ICONERROR);
-		return 0;
-	}*/
 	NTSTATUS status;
 	
 	BOOL bEnabled;
@@ -1776,7 +1713,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 		printf("[ FATAL ] Cannot create file. Error: %d. Use %.0f ms\n", GetLastError(), difftime(clock(), eachTime));
 		//sprintf(errorBuffer, "无法写入文件,请清理目录! 错误码: %d", GetLastError());
 		//MessageBox(NULL, errorBuffer, "", MB_OK | MB_ICONERROR);
-		return 0;
 	}
 
 	DWORD bytesWritten;

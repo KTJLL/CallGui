@@ -11,17 +11,17 @@ enum {
 	ID_TAB_CONTROL_MAIN = 0x0000,
 	ID_TAB_CONTROL_KERNELHOOK,
 
-	ID_PAGE_BASE_MAIN = 0x0002,
-	ID_PAGE_PROCESS = 0x0002,
+	ID_PAGE_BASE_MAIN,
+	ID_PAGE_PROCESS = ID_PAGE_BASE_MAIN,
 	ID_PAGE_KERNELHOOK,
 	ID_PAGE_APPHOOK,
 
-	ID_PAGE_BASE_KERNELHOOK = 0x0005,
-	ID_PAGE_SSDT = 0x0005,
+	ID_PAGE_BASE_KERNELHOOK,
+	ID_PAGE_SSDT = ID_PAGE_BASE_KERNELHOOK,
 	ID_PAGE_SSSDT,
-	ID_PAGE_OBJECT_HOOK, 
+	ID_PAGE_OBJHOOK, 
 
-	ID_PROCESS_LISTVIEW = 0x0010,
+	ID_PROCESS_LISTVIEW,
 	ID_INFO_TEXT,
 	ID_THREAD_LISTVIEW,
 	ID_HANDLE_LISTVIEW,
@@ -29,8 +29,28 @@ enum {
 	ID_MODULE_LISTVIEW,
 	ID_SSDT_LISTVIEW,
 	ID_SSSDT_LISTVIEW, 
-	ID_OBJECT_HOOK_LISTVIEW
+	ID_OBJHOOK_LISTVIEW, 
+
+	ID_THREAD_WND,
+	ID_HANDLE_WND,
+	ID_WINDOW_WND,
+	ID_MODULE_WND,
+	ID_MAIN_WND,
+
+	WINDOW_COUNT
 };
+
+static HWND g_hWnds[WINDOW_COUNT];
+
+static inline HWND GetWnd(int id)
+{
+    return (id >= 0 && id < WINDOW_COUNT) ? g_hWnds[id] : NULL;
+}
+
+static inline void SetWnd(int id, HWND h)
+{
+    if (id >= 0 && id < WINDOW_COUNT) g_hWnds[id] = h;
+}
 
 enum {
 	MENU_REFRESH = 0x1000,
@@ -121,6 +141,34 @@ extern ULONG64 dwCurrentPID;
 /*HFONT Font = CreateFont(-9, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                         CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "MS Shell Dlg");*/
 extern HFONT Font;
+
+typedef struct _COLUMN_INFO {
+    LPCSTR Name;
+    int    Width;
+} COLUMN_INFO, *PCOLUMN_INFO;
+
+typedef struct _TAB_INFO {
+	LPCSTR Name;
+	int Id;
+	LONG_PTR WndProc;
+} TAB_INFO, *PTAB_INFO;
+
+typedef struct _TC_INFO {
+    int Id;
+    int ParentId;
+    int x, y, width, height;
+    int TabCount;
+    TAB_INFO* Tabs;
+    int cx, cy, cwidth, cheight;
+} TC_INFO;
+
+typedef struct _LV_INFO {
+    int Id;
+    int ParentId;
+    int x, y, width, height;
+    int columnCount;
+    COLUMN_INFO* Columns;
+} LV_INFO;
 
 //#pragma pack(push, 8)
 typedef struct _PROCESS_INFO {

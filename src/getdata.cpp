@@ -56,12 +56,12 @@ static BOOL IsFuncPrologue(PBYTE p) {
 void SimObCreateObjectTypeEx(CPU* cpu){
     // ---------- 打印 RCX 指向的 UNICODE_STRING 及其字符串 ----------
     ULONG64 rcx = readRegister(cpu, ZYDIS_REGISTER_RCX, 8);
-    printf("[ObCreateObjectTypeEx] RCX=0x%llX Called at 0x%llX\n", (unsigned long long)rcx, cpu->rip);
+    SIM_LOG("[ObCreateObjectTypeEx] RCX=0x%llX Called at 0x%llX\n", (unsigned long long)rcx, cpu->rip);
 
     if (rcx) {
         UNICODE_STRING us = {0};
         if (readVirtualMemory(cpu, rcx, sizeof(us), &us)) {
-            printf("  UNICODE_STRING { Length=0x%X, MaximumLength=0x%X, Buffer=0x%llX }\n",
+            SIM_LOG("  UNICODE_STRING { Length=0x%X, MaximumLength=0x%X, Buffer=0x%llX }\n",
                 us.Length, us.MaximumLength, (unsigned long long)us.Buffer);
 
             if (us.Buffer && us.Length > 0) {
@@ -72,32 +72,32 @@ void SimObCreateObjectTypeEx(CPU* cpu){
                 if (readVirtualMemory(cpu, (ULONG64)us.Buffer, maxBytes, wbuf)) {
                     wbuf[maxBytes / sizeof(WCHAR)] = L'\0';
                     // MSVC 下 printf 的 %ls 即宽字符串（等价 C99 的 %ls）
-                    printf("  TypeName = \"%ls\"\n", wbuf);
+                    SIM_LOG("  TypeName = \"%ls\"\n", wbuf);
                 } else {
-                    printf("  [ERR] read UNICODE_STRING.Buffer @0x%llX failed\n",
+                    SIM_LOG("  [ERR] read UNICODE_STRING.Buffer @0x%llX failed\n",
                         (unsigned long long)us.Buffer);
                 }
             } else {
-                printf("  TypeName = <NULL or empty>\n");
+                SIM_LOG("  TypeName = <NULL or empty>\n");
             }
         } else {
-            printf("  [ERR] read UNICODE_STRING @0x%llX failed\n",
+            SIM_LOG("  [ERR] read UNICODE_STRING @0x%llX failed\n",
                 (unsigned long long)rcx);
         }
     }
 
     ULONG64 rdx = readRegister(cpu, ZYDIS_REGISTER_RDX, 8);
-    printf("[ObCreateObjectTypeEx] RDX=0x%llX\n", (unsigned long long)rdx);
+    SIM_LOG("[ObCreateObjectTypeEx] RDX=0x%llX\n", (unsigned long long)rdx);
 
     // ---------- dump [RDX+0x30] 起连续 8 个 ULONG64 ----------
-    printf("  Dump [RDX+0x30 .. RDX+0x70], 8 x ULONG64:\n");
+    SIM_LOG("  Dump [RDX+0x30 .. RDX+0x70], 8 x ULONG64:\n");
     for (int k = 0; k < 8; ++k) {
         ULONG64 addr = rdx + 0x30 + (ULONG64)k * 8;
         ULONG64 v    = 0;
         if (readVirtualMemory(cpu, addr, sizeof(v), &v))
-            printf("    [RDX+0x%02X] = 0x%016llX\n", 0x30 + k * 8, (unsigned long long)v);
+            SIM_LOG("    [RDX+0x%02X] = 0x%016llX\n", 0x30 + k * 8, (unsigned long long)v);
         else
-            printf("    [RDX+0x%02X] = <read failed>\n", 0x30 + k * 8);
+            SIM_LOG("    [RDX+0x%02X] = <read failed>\n", 0x30 + k * 8);
     }
 }
 
