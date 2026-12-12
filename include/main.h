@@ -324,6 +324,7 @@ LRESULT CALLBACK WndPageKernelHookProc(HWND hwnd, UINT Message, WPARAM wParam, L
 BOOL QuerySSDTFunctions(HWND hwndListView);
 BOOL GetOriginDataFromNtOsKrnlImage();
 BOOL GetOriginSSSDTData();
-BOOL GetOriginDataFromPcwAndFltMgrImage();
+BOOL GetOriginDataFromPcwImage();
+BOOL GetOriginDataFromFltMgrImage();
 
 #endif

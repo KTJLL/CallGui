@@ -1255,7 +1255,7 @@ const PROCEDURE_NAMES procedureNames[42] = {
     {"Desktop",                 L"Desktop",         {NULL, "ExpWin32OpenProcedure", "ExpWin32CloseProcedure", "ExpWin32DeleteProcedure", "ExpWin32ParseProcedure", NULL, NULL, "ExpWin32DeleteProcedure"}},
     {"DebugObject",             L"DebugObject",     {NULL, NULL, "DbgkpCloseObject", "xHalEndOfBoot", NULL, NULL, NULL, NULL}},
     {"TpWorkerFactory",         L"TpWorkerFactory", {NULL, NULL, "ExpCloseWorkerFactory", "ExpDeleteWorkerFactory", NULL, NULL, NULL, NULL}},
-    {"PcwObject",               L"PcwObject",       {NULL, "OpenProcedure", "CloseProcedure", "DeleteProcedure", NULL, NULL, NULL, NULL}},
+    {"PcwObject",               L"PcwObject",       {NULL, "PcwpOpenObject", "PcwpCloseObjectHandle", "PcwpDeleteObject", NULL, NULL, NULL, NULL}},
     {"WmiGuid",                 L"WmiGuid",         {NULL, NULL, NULL, "WmipDeleteMethod", NULL, "WmipDeleteMethod", NULL, NULL}},
     {"EtwRegistration",         L"EtwRegistration", {NULL, "EtwpOpenRegistrationObject", "EtwpCloseRegistrationObject", "EtwpDeleteRegistrationObject", NULL, NULL, NULL, NULL}},
     {"Session",                 L"Session",         {NULL, NULL, NULL, "DeleteProcedure", NULL, NULL, NULL, NULL}},

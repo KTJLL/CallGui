@@ -137,6 +137,20 @@ void SimObCreateObjectTypeEx(CPU& cpu){
                 (unsigned long long)rcx);
         }
     }
+
+    ULONG64 rdx = cpu.readRegister(ZYDIS_REGISTER_RDX, 8);
+    SIM_LOG("[ObCreateObjectTypeEx] RDX=0x%llX\n", (unsigned long long)rdx);
+
+    // ---------- dump [RDX+0x30] 起连续 8 个 ULONG64 ----------
+    SIM_LOG("  Dump [RDX+0x30 .. RDX+0x70], 8 x ULONG64:\n");
+    for (int k = 0; k < 8; ++k) {
+        ULONG64 addr = rdx + 0x30 + (ULONG64)k * 8;
+        ULONG64 v    = 0;
+        if (cpu.readVirtualMemory(addr, sizeof(v), &v))
+            SIM_LOG("    [RDX+0x%02X] = 0x%016llX\n", 0x30 + k * 8, (unsigned long long)v);
+        else
+            SIM_LOG("    [RDX+0x%02X] = <read failed>\n", 0x30 + k * 8);
+    }
 }
 
 #define POOL_START  0xD000000000000000
@@ -266,7 +280,47 @@ BOOL QueryProcedures(CPU& cpu, PBYTE pTarget, ULONG TargetRva, PBYTE Buffer, \
     return TRUE;
 }
 
-BOOL GetOriginDataFromPcwAndFltMgrImage(){
+BOOL GetOriginDataFromFltMgrImage(){
+	CHAR Path[MAX_PATH];
+	GetSystemDirectoryA(Path, MAX_PATH);
+	strcat(Path, "\\drivers\\fltmgr.sys");
+
+	peImage fltmgr (Path);
+
+    PIMAGE_THUNK_DATA64 pImpObCreateObjectTypeThunk = fltmgr.GetImportThunk("ntoskrnl.exe", "ObCreateObjectType");
+
+    CPU cpu (fltmgr);
+    cpu.realStart = 0;      // 待获取
+    cpu.insertThunkHook(cpu.fullVirtualStart + (ULONG64)pImpObCreateObjectTypeThunk - (ULONG64)fltmgr.Buffer, SimObCreateObjectTypeEx);
+    cpu.insertThunkHookImport("ntoskrnl.exe", "RtlInitUnicodeString", SimRtlInitUnicodeString);
+    cpu.insertThunkHookImport("ntoskrnl.exe", "ExAllocatePoolWithTag", SimExAllocatePoolWithTag);
+    cpu.insertThunkHookImport("ntoskrnl.exe", "memset", SimMemset);
+
+    PIMAGE_SECTION_HEADER pEachSection = fltmgr.sections;
+	for (int s = 0; s < fltmgr.ntHeaders->FileHeader.NumberOfSections; s++, pEachSection++) {
+		if (pEachSection->SizeOfRawData == 0) continue;
+		if (!(pEachSection->Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
+
+        PBYTE sectionStart = fltmgr.Buffer + pEachSection->VirtualAddress;
+        PBYTE sectionEnd = sectionStart + pEachSection->Misc.VirtualSize;
+
+        for (PBYTE i=sectionStart;i<sectionEnd-6;i++){
+            if (*i != 0xFF) continue;
+            if (*(i+1) != 0x15) continue;
+
+            if (*(PLONG)(i+2) + i + 6 == (PBYTE)&pImpObCreateObjectTypeThunk->u1.Function){
+                printf("[ FLT ] addr at 0x%lld\n", fltmgr.ntHeaders->OptionalHeader.ImageBase + i - fltmgr.Buffer);
+                g_verbose = 1;
+                QueryProcedures(cpu, i, i-fltmgr.Buffer, fltmgr.Buffer, fltmgr.ntHeaders, pEachSection, fltmgr.ntHeaders->OptionalHeader.ImageBase, fltmgr);
+                g_verbose = 0;
+            }
+        }
+    }
+
+    return 0;
+}
+
+BOOL GetOriginDataFromPcwImage(){
 	CHAR Path[MAX_PATH];
 	GetSystemDirectoryA(Path, MAX_PATH);
 	strcat(Path, "\\drivers\\pcw.sys");
@@ -276,7 +330,11 @@ BOOL GetOriginDataFromPcwAndFltMgrImage(){
     PIMAGE_THUNK_DATA64 pImpObCreateObjectTypeThunk = pcw.GetImportThunk("ntoskrnl.exe", "ObCreateObjectType");
 
     CPU cpu (pcw);
-    
+    cpu.realStart = 0;      // 待获取
+    cpu.insertThunkHook(cpu.fullVirtualStart + (ULONG64)pImpObCreateObjectTypeThunk - (ULONG64)pcw.Buffer, SimObCreateObjectTypeEx);
+    cpu.insertThunkHookImport("ntoskrnl.exe", "RtlInitUnicodeString", SimRtlInitUnicodeString);
+    cpu.insertThunkHookImport("ntoskrnl.exe", "ExAllocatePoolWithTag", SimExAllocatePoolWithTag);
+    cpu.insertThunkHookImport("ntoskrnl.exe", "memset", SimMemset);
 
     PIMAGE_SECTION_HEADER pEachSection = pcw.sections;
 	for (int s = 0; s < pcw.ntHeaders->FileHeader.NumberOfSections; s++, pEachSection++) {
@@ -291,8 +349,10 @@ BOOL GetOriginDataFromPcwAndFltMgrImage(){
             if (*(i+1) != 0x15) continue;
 
             if (*(PLONG)(i+2) + i + 6 == (PBYTE)&pImpObCreateObjectTypeThunk->u1.Function){
-                printf("[ PCW ] addr at 0x%lld", pcw.ntHeaders->OptionalHeader.ImageBase + i - pcw.Buffer);
-                
+                printf("[ PCW ] addr at 0x%lld\n", pcw.ntHeaders->OptionalHeader.ImageBase + i - pcw.Buffer);
+                g_verbose = 1;
+                QueryProcedures(cpu, i, i-pcw.Buffer, pcw.Buffer, pcw.ntHeaders, pEachSection, pcw.ntHeaders->OptionalHeader.ImageBase, pcw);
+                g_verbose = 0;
             }
         }
     }

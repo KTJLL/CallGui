@@ -4,10 +4,16 @@
 
 #include "sim.h"
 
+int g_verbose = 0;
+
 CPU::CPU(peImage& pe, bool defaultStack){
-    memset(this, 0, sizeof(*this));
+    //memset(this, 0, sizeof(*this));
     fullVirtualSize = pe.sizeOfImage;
     fullVirtualStart = pe.ntHeaders->OptionalHeader.ImageBase;
+    n_call_hooks = 0;
+    n_thunk_hooks = 0;
+    memset(thunk_hooks, 0, sizeof(thunk_hooks));
+    memset(call_hooks, 0, sizeof(call_hooks));
 
     ntHeaders = pe.ntHeaders;
     ImageBuffer = pe.Buffer;
@@ -16,6 +22,7 @@ CPU::CPU(peImage& pe, bool defaultStack){
     bDefaultStack = defaultStack;
     if (bDefaultStack){
         uint8_t *stack_mem = (uint8_t*)malloc(STACK_SIZE);
+        memset(stack_mem, 0, STACK_SIZE);
         stack(KERNEL_STACK_BASE, KERNEL_STACK_BASE + STACK_SIZE, stack_mem);
     }
 }
@@ -30,6 +37,14 @@ void CPU::insertThunkHook(ULONG64 addr, CallHookFn fn){
     thunk_hooks[n_thunk_hooks].thunkAddr = addr;
     thunk_hooks[n_thunk_hooks].fn = fn;
     n_thunk_hooks ++;
+}
+
+void CPU::insertThunkHookImport(PCSTR module, PCSTR funcName, CallHookFn fn){
+    if (!pe) return;
+    PIMAGE_THUNK_DATA64 thunk = pe->GetImportThunk(module, funcName);
+    if (!thunk) return;
+    ULONG64 addr = (ULONG64)thunk - (ULONG64)pe->Buffer + fullVirtualStart;
+    insertThunkHook(addr, fn);
 }
 
 void CPU::insertCallHook(ULONG64 addr, CallHookFn fn){
@@ -268,7 +283,7 @@ CallHookFn CPU::find_call_hook(ULONG64 addr) {
 // 线性查找 Thunk Hook
 CallHookFn CPU::find_thunk_hook(ULONG64 addr) {
     for (int i = 0; i < n_thunk_hooks; ++i) {
-        if (thunk_hooks[i].thunkAddr == addr) return call_hooks[i].fn;
+        if (thunk_hooks[i].thunkAddr == addr) return thunk_hooks[i].fn;
     }
     return NULL;
 }

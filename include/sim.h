@@ -6,7 +6,7 @@
 
 #include <pe.h>
 
-static int g_verbose = 0;
+extern int g_verbose;
 #define SIM_LOG(...) do { if (g_verbose) { \
     printf("[SIMLOG] ");   printf(__VA_ARGS__); fputc('\n', stdout); } } while (0)
 #define SIM_ERR(...) do { \
