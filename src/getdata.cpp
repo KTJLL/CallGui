@@ -112,15 +112,12 @@ void SimObCreateObjectTypeEx(CPU& cpu){
                         for (int j=0;j<8;j++){
                             if (cpu.readVirtualMemory(rdx+0x30+j*8, 8, &procedures[j])){
                                 if (procedures[j] != 0){
-                                    procedures[j] = procedures[j] - cpu.fullVirtualStart + cpu.realStart;
+                                    procedureVAs[i][j] = procedures[j] - cpu.fullVirtualStart + cpu.realStart;
                                 }
                             } else {
-                                procedures[j] = 0;
                                 SIM_ERR("  Cannot access memory at 0x%llX calling at 0x%llX", rdx+0x30+j*8, cpu.rip);
                             }
                         }
-
-                        memcpy(&procedureVAs[i], procedures, sizeof(procedures));
                         bEscape = TRUE;
                         break;
                     }
@@ -280,7 +277,7 @@ BOOL QueryProcedures(CPU& cpu, PBYTE pTarget, ULONG TargetRva, PBYTE Buffer, \
     return TRUE;
 }
 
-BOOL GetOriginDataFromFltMgrImage(){
+BOOL GetOriginDataFromFltMgrImage(ULONG64 Base){
 	CHAR Path[MAX_PATH];
 	GetSystemDirectoryA(Path, MAX_PATH);
 	strcat(Path, "\\drivers\\fltmgr.sys");
@@ -290,7 +287,7 @@ BOOL GetOriginDataFromFltMgrImage(){
     PIMAGE_THUNK_DATA64 pImpObCreateObjectTypeThunk = fltmgr.GetImportThunk("ntoskrnl.exe", "ObCreateObjectType");
 
     CPU cpu (fltmgr);
-    cpu.realStart = 0;      // 待获取
+    cpu.realStart = Base;
     cpu.insertThunkHook(cpu.fullVirtualStart + (ULONG64)pImpObCreateObjectTypeThunk - (ULONG64)fltmgr.Buffer, SimObCreateObjectTypeEx);
     cpu.insertThunkHookImport("ntoskrnl.exe", "RtlInitUnicodeString", SimRtlInitUnicodeString);
     cpu.insertThunkHookImport("ntoskrnl.exe", "ExAllocatePoolWithTag", SimExAllocatePoolWithTag);
@@ -309,10 +306,8 @@ BOOL GetOriginDataFromFltMgrImage(){
             if (*(i+1) != 0x15) continue;
 
             if (*(PLONG)(i+2) + i + 6 == (PBYTE)&pImpObCreateObjectTypeThunk->u1.Function){
-                printf("[ FLT ] addr at 0x%lld\n", fltmgr.ntHeaders->OptionalHeader.ImageBase + i - fltmgr.Buffer);
-                g_verbose = 1;
+                SIM_LOG("[ FLT ] addr at 0x%lld\n", fltmgr.ntHeaders->OptionalHeader.ImageBase + i - fltmgr.Buffer);
                 QueryProcedures(cpu, i, i-fltmgr.Buffer, fltmgr.Buffer, fltmgr.ntHeaders, pEachSection, fltmgr.ntHeaders->OptionalHeader.ImageBase, fltmgr);
-                g_verbose = 0;
             }
         }
     }
@@ -320,7 +315,7 @@ BOOL GetOriginDataFromFltMgrImage(){
     return 0;
 }
 
-BOOL GetOriginDataFromPcwImage(){
+BOOL GetOriginDataFromPcwImage(ULONG64 Base){
 	CHAR Path[MAX_PATH];
 	GetSystemDirectoryA(Path, MAX_PATH);
 	strcat(Path, "\\drivers\\pcw.sys");
@@ -330,7 +325,7 @@ BOOL GetOriginDataFromPcwImage(){
     PIMAGE_THUNK_DATA64 pImpObCreateObjectTypeThunk = pcw.GetImportThunk("ntoskrnl.exe", "ObCreateObjectType");
 
     CPU cpu (pcw);
-    cpu.realStart = 0;      // 待获取
+    cpu.realStart = Base;
     cpu.insertThunkHook(cpu.fullVirtualStart + (ULONG64)pImpObCreateObjectTypeThunk - (ULONG64)pcw.Buffer, SimObCreateObjectTypeEx);
     cpu.insertThunkHookImport("ntoskrnl.exe", "RtlInitUnicodeString", SimRtlInitUnicodeString);
     cpu.insertThunkHookImport("ntoskrnl.exe", "ExAllocatePoolWithTag", SimExAllocatePoolWithTag);
@@ -349,10 +344,8 @@ BOOL GetOriginDataFromPcwImage(){
             if (*(i+1) != 0x15) continue;
 
             if (*(PLONG)(i+2) + i + 6 == (PBYTE)&pImpObCreateObjectTypeThunk->u1.Function){
-                printf("[ PCW ] addr at 0x%lld\n", pcw.ntHeaders->OptionalHeader.ImageBase + i - pcw.Buffer);
-                g_verbose = 1;
+                SIM_LOG("[ PCW ] addr at 0x%lld\n", pcw.ntHeaders->OptionalHeader.ImageBase + i - pcw.Buffer);
                 QueryProcedures(cpu, i, i-pcw.Buffer, pcw.Buffer, pcw.ntHeaders, pEachSection, pcw.ntHeaders->OptionalHeader.ImageBase, pcw);
-                g_verbose = 0;
             }
         }
     }

@@ -1796,8 +1796,22 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 	printf("[ INIT ] Create window done. Use %.0f ms\n", difftime(clock(), eachTime));
 	
 	GetOriginSSSDTData();
-	GetOriginDataFromPcwImage();
-	GetOriginDataFromFltMgrImage();
+
+	DWORD dwReturn;
+	PQUERY_DRIVERS_INFORMATION pQinf = (PQUERY_DRIVERS_INFORMATION)malloc(sizeof(QUERY_DRIVERS_INFORMATION));
+	if(DeviceIoControl(hSys, CTL_CODE_QUERY_DRIVER_INFORMATION, NULL, 0, pQinf, sizeof(QUERY_DRIVERS_INFORMATION), &dwReturn, NULL)){
+		for (int i=0;i<pQinf->numberOfDrivers;i++){
+			if(_wcsicmp(pQinf->infos[i].Name, L"pcw.sys") == 0){
+				GetOriginDataFromPcwImage(pQinf->infos[i].Base);
+			}
+
+			if (_wcsicmp(pQinf->infos[i].Name, L"FltMgr.sys") == 0){
+				GetOriginDataFromFltMgrImage(pQinf->infos[i].Base);
+			}
+		}
+	} else {
+		int a = GetLastError();
+	}
 	
 	printf("[ INIT ] All done. Use %.0f ms\n", difftime(clock(), startTime));
 
