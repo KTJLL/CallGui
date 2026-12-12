@@ -1,30 +1,36 @@
 #include <windows.h>
+#include <string.h>
 
-typedef struct _PE_DESCRIPTOR {
-    PBYTE Buffer;                       /* 展开后的映像基址，RVA 即相对此指针的偏移 */
+class peImage {
+public:
+    PBYTE Buffer;                       /* 展开后的映像基址 */
     PIMAGE_DOS_HEADER dosHeader;
     PIMAGE_NT_HEADERS64 ntHeaders;
 
-    PIMAGE_SECTION_HEADER sections;     /* 节表首项 */
+    PIMAGE_SECTION_HEADER sections;     /* 指向 Buffer 内部，随 Buffer 释放 */
     WORD  numberOfSections;
     DWORD sizeOfImage;
 
-    /* 数据目录便捷指针（指向 OptionalHeader.DataDirectory[]） */
-    PIMAGE_DATA_DIRECTORY exportDir;    /* .edata */
-    PIMAGE_DATA_DIRECTORY importDir;    /* .idata */
-    PIMAGE_DATA_DIRECTORY exceptionDir; /* .pdata */
+    PIMAGE_DATA_DIRECTORY exportDir;
+    PIMAGE_DATA_DIRECTORY importDir;
+    PIMAGE_DATA_DIRECTORY exceptionDir;
 
-    /* 已定位的目录结构 */
     PIMAGE_EXPORT_DIRECTORY       exports;
-    PIMAGE_IMPORT_DESCRIPTOR      imports;   /* 以全零项结尾 */
-    PIMAGE_RUNTIME_FUNCTION_ENTRY pdata;     /* x64 异常处理表 */
+    PIMAGE_IMPORT_DESCRIPTOR      imports;
+    PIMAGE_RUNTIME_FUNCTION_ENTRY pdata;
     DWORD                         pdataCount;
-} PE_DESCRIPTOR, *PPE_DESCRIPTOR;
 
-extern PVOID LoadPeImage(HANDLE hFile);
-extern BOOL PeParse(PPE_DESCRIPTOR pe, PBYTE buffer);
-extern DWORD PeGetExportRva(PPE_DESCRIPTOR pe, PCSTR name);
-PIMAGE_THUNK_DATA64 PeGetImportThunk(PPE_DESCRIPTOR pe,
-                                     PCSTR module, PCSTR funcName);
-PRUNTIME_FUNCTION PeFindFunction(PPE_DESCRIPTOR pe, DWORD rva);
+    peImage(PCSTR Path);
+    ~peImage();
 
+    bool IsValid() const { return Buffer != NULL; }
+
+    DWORD GetExportRva(PCSTR name) const;
+    PIMAGE_THUNK_DATA64 GetImportThunk(PCSTR module, PCSTR funcName) const;
+    PRUNTIME_FUNCTION FindFunction(DWORD rva) const;
+
+private:
+    PBYTE PeRva(DWORD rva) const { return Buffer + rva; }
+    static BOOL ReadAt(HANDLE hFile, DWORD64 off, void *buf, DWORD size);
+    BOOL Load(HANDLE hFile);
+};

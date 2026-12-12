@@ -1,71 +1,128 @@
 #include <windows.h>
-#include <stdlib.h>
-
 #include "pe.h"
 
-/* RVA → 指针 */
-static inline PVOID rvaPtr(PPE_DESCRIPTOR pe, DWORD rva)
+peImage::peImage(PCSTR Path)
+    : Buffer(NULL), dosHeader(NULL), ntHeaders(NULL),
+      sections(NULL), numberOfSections(0), sizeOfImage(0),
+      exportDir(NULL), importDir(NULL), exceptionDir(NULL),
+      exports(NULL), imports(NULL), pdata(NULL), pdataCount(0)
 {
-    return (PVOID)(pe->Buffer + rva);
+    HANDLE hFile = CreateFileA(Path, GENERIC_READ, FILE_SHARE_READ, NULL,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (hFile == INVALID_HANDLE_VALUE)
+        return;
+
+    Load(hFile);                  /* 失败时内部已清理，Buffer 保持 NULL */
+    CloseHandle(hFile);
 }
 
-/* 填充描述符；Buffer 必须是已按 SizeOfImage 展开的映像 */
-BOOL PeParse(PPE_DESCRIPTOR pe, PBYTE buffer)
+peImage::~peImage()
 {
-    memset(pe, 0, sizeof(*pe));
-    pe->Buffer = buffer;
+    if (Buffer)
+        VirtualFree(Buffer, 0, MEM_RELEASE);
+    /* sections/exports/imports/pdata 都指向 Buffer 内部，无需单独释放 */
+}
 
-    pe->dosHeader = (PIMAGE_DOS_HEADER)buffer;
-    if (pe->dosHeader->e_magic != IMAGE_DOS_SIGNATURE)
+BOOL peImage::ReadAt(HANDLE hFile, DWORD64 off, void *buf, DWORD size)
+{
+    LARGE_INTEGER li; li.QuadPart = (LONGLONG)off;
+    if (!SetFilePointerEx(hFile, li, NULL, FILE_BEGIN))
         return FALSE;
 
-    pe->ntHeaders = (PIMAGE_NT_HEADERS64)(buffer + pe->dosHeader->e_lfanew);
-    if (pe->ntHeaders->Signature != IMAGE_NT_SIGNATURE)
-        return FALSE;
-
-    pe->numberOfSections = pe->ntHeaders->FileHeader.NumberOfSections;
-    pe->sizeOfImage      = pe->ntHeaders->OptionalHeader.SizeOfImage;
-    /* 64 位头下不能直接用 IMAGE_FIRST_SECTION(nt)（它是 32 位版），手工算 */
-    pe->sections = (PIMAGE_SECTION_HEADER)
-        ((PBYTE)&pe->ntHeaders->OptionalHeader +
-         pe->ntHeaders->FileHeader.SizeOfOptionalHeader);
-
-    PIMAGE_DATA_DIRECTORY dirs = pe->ntHeaders->OptionalHeader.DataDirectory;
-    DWORD n = pe->ntHeaders->OptionalHeader.NumberOfRvaAndSizes;
-    if (n > IMAGE_DIRECTORY_ENTRY_EXPORT)    pe->exportDir    = &dirs[IMAGE_DIRECTORY_ENTRY_EXPORT];
-    if (n > IMAGE_DIRECTORY_ENTRY_IMPORT)    pe->importDir    = &dirs[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    if (n > IMAGE_DIRECTORY_ENTRY_EXCEPTION) pe->exceptionDir = &dirs[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
-
-    if (pe->exportDir && pe->exportDir->VirtualAddress)
-        pe->exports = (PIMAGE_EXPORT_DIRECTORY)rvaPtr(pe, pe->exportDir->VirtualAddress);
-
-    if (pe->importDir && pe->importDir->VirtualAddress)
-        pe->imports = (PIMAGE_IMPORT_DESCRIPTOR)rvaPtr(pe, pe->importDir->VirtualAddress);
-
-    if (pe->exceptionDir && pe->exceptionDir->VirtualAddress && pe->exceptionDir->Size) {
-        pe->pdata      = (PIMAGE_RUNTIME_FUNCTION_ENTRY)rvaPtr(pe, pe->exceptionDir->VirtualAddress);
-        pe->pdataCount = pe->exceptionDir->Size / sizeof(IMAGE_RUNTIME_FUNCTION_ENTRY);
+    DWORD done = 0, n;
+    while (done < size) {
+        if (!ReadFile(hFile, (PBYTE)buf + done, size - done, &n, NULL) || n == 0)
+            return FALSE;
+        done += n;
     }
     return TRUE;
 }
 
-/* 找到返回函数 RVA；未找到、转发导出、或该节区越界返回 0 */
-DWORD PeGetExportRva(PPE_DESCRIPTOR pe, PCSTR name)
+BOOL peImage::Load(HANDLE hFile)
 {
-    if (!pe->exports) return 0;
+    IMAGE_DOS_HEADER   dos;
+    IMAGE_NT_HEADERS64 nt;
 
-    PIMAGE_EXPORT_DIRECTORY e = pe->exports;
-    PDWORD funcs = (PDWORD)rvaPtr(pe, e->AddressOfFunctions);
-    PDWORD names = (PDWORD)rvaPtr(pe, e->AddressOfNames);
-    PWORD  ords  = (PWORD )rvaPtr(pe, e->AddressOfNameOrdinals);
+    if (!ReadAt(hFile, 0, &dos, sizeof(dos)))                       return FALSE;
+    if (dos.e_magic != IMAGE_DOS_SIGNATURE || dos.e_lfanew <= 0)    return FALSE;
+    if (!ReadAt(hFile, dos.e_lfanew, &nt, sizeof(nt)))               return FALSE;
+    if (nt.Signature != IMAGE_NT_SIGNATURE ||
+        nt.FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64)          return FALSE;
+
+    DWORD soi = nt.OptionalHeader.SizeOfImage;
+    DWORD soh = nt.OptionalHeader.SizeOfHeaders;
+    if (!soi || !soh)                                               return FALSE;
+
+    Buffer = (PBYTE)VirtualAlloc(NULL, soi, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!Buffer)                                                    return FALSE;
+
+    if (!ReadAt(hFile, 0, Buffer, soh))                             goto fail;
+
+    dosHeader        = (PIMAGE_DOS_HEADER)Buffer;
+    ntHeaders        = (PIMAGE_NT_HEADERS64)(Buffer + dos.e_lfanew);
+    sections         = (PIMAGE_SECTION_HEADER)
+        ((PBYTE)&ntHeaders->OptionalHeader + ntHeaders->FileHeader.SizeOfOptionalHeader);
+    numberOfSections = ntHeaders->FileHeader.NumberOfSections;
+    sizeOfImage      = soi;
+
+    /* 展开节 */
+    for (WORD i = 0; i < numberOfSections; i++) {
+        PIMAGE_SECTION_HEADER s = &sections[i];
+        DWORD va      = s->VirtualAddress;
+        DWORD rawOff  = s->PointerToRawData;
+        DWORD rawSize = s->SizeOfRawData;
+        DWORD vsize   = s->Misc.VirtualSize;
+
+        if (!rawSize || !rawOff)    continue;
+        if (vsize && vsize < rawSize) rawSize = vsize;
+        if (va >= sizeOfImage)      continue;
+        if (va + rawSize > sizeOfImage) rawSize = sizeOfImage - va;
+
+        if (rawSize && !ReadAt(hFile, rawOff, Buffer + va, rawSize))
+            goto fail;
+    }
+
+    /* 数据目录定位 */
+    {
+        PIMAGE_DATA_DIRECTORY dirs = ntHeaders->OptionalHeader.DataDirectory;
+        DWORD n = ntHeaders->OptionalHeader.NumberOfRvaAndSizes;
+        if (n > IMAGE_DIRECTORY_ENTRY_EXPORT)    exportDir    = &dirs[IMAGE_DIRECTORY_ENTRY_EXPORT];
+        if (n > IMAGE_DIRECTORY_ENTRY_IMPORT)    importDir    = &dirs[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        if (n > IMAGE_DIRECTORY_ENTRY_EXCEPTION) exceptionDir = &dirs[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+
+        if (exportDir && exportDir->VirtualAddress)
+            exports = (PIMAGE_EXPORT_DIRECTORY)PeRva(exportDir->VirtualAddress);
+        if (importDir && importDir->VirtualAddress)
+            imports = (PIMAGE_IMPORT_DESCRIPTOR)PeRva(importDir->VirtualAddress);
+        if (exceptionDir && exceptionDir->VirtualAddress && exceptionDir->Size) {
+            pdata      = (PIMAGE_RUNTIME_FUNCTION_ENTRY)PeRva(exceptionDir->VirtualAddress);
+            pdataCount = exceptionDir->Size / sizeof(IMAGE_RUNTIME_FUNCTION_ENTRY);
+        }
+    }
+    return TRUE;
+
+fail:
+    VirtualFree(Buffer, 0, MEM_RELEASE);
+    Buffer = NULL;
+    return FALSE;
+}
+
+DWORD peImage::GetExportRva(PCSTR name) const
+{
+    if (!exports || !name) return 0;
+
+    PIMAGE_EXPORT_DIRECTORY e = exports;
+    PDWORD funcs = (PDWORD)PeRva(e->AddressOfFunctions);
+    PDWORD names = (PDWORD)PeRva(e->AddressOfNames);
+    PWORD  ords  = (PWORD )PeRva(e->AddressOfNameOrdinals);
 
     for (DWORD i = 0; i < e->NumberOfNames; i++) {
-        PCSTR n = (PCSTR)rvaPtr(pe, names[i]);
+        PCSTR n = (PCSTR)PeRva(names[i]);
         if (strcmp(n, name) == 0) {
             DWORD rva = funcs[ords[i]];
-            /* 落在导出目录区间内的是转发导出（字符串 "DLL.Func"），不是代码 RVA */
-            if (rva >= pe->exportDir->VirtualAddress &&
-                rva <  pe->exportDir->VirtualAddress + pe->exportDir->Size)
+            /* 落在导出目录区间内 = 转发导出字符串，不是代码 RVA */
+            if (exportDir && rva >= exportDir->VirtualAddress &&
+                             rva <  exportDir->VirtualAddress + exportDir->Size)
                 return 0;
             return rva;
         }
@@ -73,121 +130,41 @@ DWORD PeGetExportRva(PPE_DESCRIPTOR pe, PCSTR name)
     return 0;
 }
 
-/* 返回指向该函数 IAT 槽（IMAGE_THUNK_DATA64）的指针；未找到返回 NULL。
-   *stub 就是运行时会被系统填成函数地址的那个 8 字节桩。 */
-PIMAGE_THUNK_DATA64 PeGetImportThunk(PPE_DESCRIPTOR pe,
-                                     PCSTR module, PCSTR funcName)
+PIMAGE_THUNK_DATA64 peImage::GetImportThunk(PCSTR module, PCSTR funcName) const
 {
-    if (!pe->imports || !module || !funcName) return NULL;
+    if (!imports || !module || !funcName) return NULL;
 
-    for (PIMAGE_IMPORT_DESCRIPTOR d = pe->imports; d->Name; d++) {
-        if (_stricmp((PCSTR)rvaPtr(pe, d->Name), module) != 0)
+    for (PIMAGE_IMPORT_DESCRIPTOR d = imports; d->Name; d++) {
+        if (_stricmp((PCSTR)PeRva(d->Name), module) != 0)
             continue;
 
-        /* INT（OriginalFirstThunk）存名字；没有则退化为 FirstThunk */
         PIMAGE_THUNK_DATA64 int_ = d->OriginalFirstThunk
-            ? (PIMAGE_THUNK_DATA64)rvaPtr(pe, d->OriginalFirstThunk)
-            : (PIMAGE_THUNK_DATA64)rvaPtr(pe, d->FirstThunk);
-        PIMAGE_THUNK_DATA64 iat  = (PIMAGE_THUNK_DATA64)rvaPtr(pe, d->FirstThunk);
+            ? (PIMAGE_THUNK_DATA64)PeRva(d->OriginalFirstThunk)
+            : (PIMAGE_THUNK_DATA64)PeRva(d->FirstThunk);
+        PIMAGE_THUNK_DATA64 iat  = (PIMAGE_THUNK_DATA64)PeRva(d->FirstThunk);
 
         for (DWORD i = 0; int_[i].u1.AddressOfData; i++) {
             if (IMAGE_SNAP_BY_ORDINAL64(int_[i].u1.Ordinal))
-                continue;   /* 按序号导入，跳过 */
+                continue;
             PIMAGE_IMPORT_BY_NAME ibn = (PIMAGE_IMPORT_BY_NAME)
-                rvaPtr(pe, (DWORD)int_[i].u1.AddressOfData);
+                PeRva((DWORD)int_[i].u1.AddressOfData);
             if (strcmp((PCSTR)ibn->Name, funcName) == 0)
-                return &iat[i];                 /* ← IAT 桩 */
+                return &iat[i];
         }
-        return NULL;                            /* 模块命中但函数没找到 */
+        return NULL;
     }
     return NULL;
 }
 
-/* .pdata 按 BeginAddress 升序，二分查找包含 rva 的函数条目 */
-PRUNTIME_FUNCTION PeFindFunction(PPE_DESCRIPTOR pe, DWORD rva)
+PRUNTIME_FUNCTION peImage::FindFunction(DWORD rva) const
 {
-    DWORD lo = 0, hi = pe->pdataCount;
-    while (pe->pdata && lo < hi) {
+    DWORD lo = 0, hi = pdataCount;
+    while (pdata && lo < hi) {
         DWORD mid = (lo + hi) / 2;
-        PRUNTIME_FUNCTION rf = (PRUNTIME_FUNCTION)&pe->pdata[mid];
+        PRUNTIME_FUNCTION rf = (PRUNTIME_FUNCTION)&pdata[mid];
         if (rva < rf->BeginAddress)      hi = mid;
         else if (rva >= rf->EndAddress)  lo = mid + 1;
         else                             return rf;
     }
-    return NULL;
-}
-
-/* 从文件指定偏移读取 size 字节 */
-static BOOL ReadAt(HANDLE hFile, DWORD64 off, void *buffer, DWORD size)
-{
-    LARGE_INTEGER li; li.QuadPart = off;
-    if (!SetFilePointerEx(hFile, li, NULL, FILE_BEGIN)) return FALSE;
-
-    DWORD done = 0, n;
-    while (done < size) {
-        if (!ReadFile(hFile, (BYTE *)buffer + done, size - done, &n, NULL) || n == 0)
-            return FALSE;
-        done += n;
-    }
-    return TRUE;
-}
-
-/* 展开 PE，成功返回映像基址（须 VirtualFree 释放），失败返回 NULL */
-PVOID LoadPeImage(HANDLE hFile)
-{
-    IMAGE_DOS_HEADER dosHeader;
-    if (!ReadAt(hFile, 0, &dosHeader, sizeof(dosHeader)) || dosHeader.e_magic != IMAGE_DOS_SIGNATURE)
-        return NULL;
-
-    IMAGE_NT_HEADERS64 ntHeaders;
-    if (!ReadAt(hFile, dosHeader.e_lfanew, &ntHeaders, sizeof(ntHeaders)) ||
-        ntHeaders.Signature != IMAGE_NT_SIGNATURE ||
-        ntHeaders.FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64)
-        return NULL;
-
-    DWORD sizeOfImage   = ntHeaders.OptionalHeader.SizeOfImage;
-    DWORD sizeOfHeaders = ntHeaders.OptionalHeader.SizeOfHeaders;
-    WORD  numSections   = ntHeaders.FileHeader.NumberOfSections;
-
-    /* 读节表：位置 = e_lfanew + 4 + FileHeader + SizeOfOptionalHeader */
-    DWORD64 secOff = dosHeader.e_lfanew + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER)
-                     + ntHeaders.FileHeader.SizeOfOptionalHeader;
-    DWORD secBytes = numSections * sizeof(IMAGE_SECTION_HEADER);
-    IMAGE_SECTION_HEADER *secs = (IMAGE_SECTION_HEADER *)malloc(secBytes);
-    if (!secs) return NULL;
-    if (!ReadAt(hFile, secOff, secs, secBytes)) { free(secs); return NULL; }
-
-    /* 按内存布局申请整块映像 */
-    PVOID base = VirtualAlloc(NULL, sizeOfImage, MEM_COMMIT | MEM_RESERVE,
-                              PAGE_READWRITE);
-    if (!base) { free(secs); return NULL; }
-
-    /* 1) 复制 PE 头 */
-    if (!ReadAt(hFile, 0, base, sizeOfHeaders))
-        goto fail;
-
-    /* 2) 逐节展开 */
-    for (WORD i = 0; i < numSections; i++) {
-        DWORD va      = secs[i].VirtualAddress;
-        DWORD rawOff  = secs[i].PointerToRawData;
-        DWORD rawSize = secs[i].SizeOfRawData;
-        DWORD vsize   = secs[i].Misc.VirtualSize;
-
-        if (rawSize == 0 || rawOff == 0) continue;      /* .bss 之类 */
-        if (vsize && vsize < rawSize) rawSize = vsize;  /* 只拷有效部分 */
-        if (va >= sizeOfImage) continue;
-        if (va + rawSize > sizeOfImage) rawSize = sizeOfImage - va;
-
-        if (rawSize && !ReadAt(hFile, rawOff, (BYTE *)base + va, rawSize))
-            goto fail;
-        /* VirtualSize > SizeOfRawData 的尾部已由 VirtualAlloc 清零 */
-    }
-
-    free(secs);
-    return base;
-
-fail:
-    VirtualFree(base, 0, MEM_RELEASE);
-    free(secs);
     return NULL;
 }

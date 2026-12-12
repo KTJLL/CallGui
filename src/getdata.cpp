@@ -142,8 +142,8 @@ void SimObCreateObjectTypeEx(CPU* cpu){
 
 BOOL QueryProcedures(CPU* cpu, PBYTE pTarget, ULONG TargetRva, PBYTE Buffer, \
         PIMAGE_NT_HEADERS64 ntHeader, PIMAGE_SECTION_HEADER pSection, ULONG64 KernelBase, \
-        PPE_DESCRIPTOR pe){
-    PRUNTIME_FUNCTION pFunc = PeFindFunction(pe, TargetRva);
+        peImage& pe){
+    PRUNTIME_FUNCTION pFunc = pe.FindFunction(TargetRva);
 
     // 用"函数起始 VA"作为去重 key；fallback 时退化用 pTarget
     ULONG64 funcStart = pFunc ? (KernelBase + pFunc->BeginAddress) : (ULONG64)pTarget;
@@ -201,24 +201,15 @@ BOOL GetOriginDataFromPcwAndFltMgrImage(){
 	GetSystemDirectoryA(Path, MAX_PATH);
 	strcat(Path, "\\drivers\\pcw.sys");
 
-	HANDLE hPcw = CreateFileA(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-	if (hPcw == INVALID_HANDLE_VALUE) return FALSE;
+	peImage pcw (Path);
 
-	PBYTE Buffer = (PBYTE)LoadPeImage(hPcw);
-    CloseHandle(hPcw);
-
-    if (!Buffer) return FALSE; 
-
-    PE_DESCRIPTOR pcwPe;
-    PeParse(&pcwPe, Buffer);
-
-    PIMAGE_THUNK_DATA64 pImpObCreateObjectTypeThunk = PeGetImportThunk(&pcwPe, "ntoskrnl.exe", "ObCreateObjectType");
-    PIMAGE_SECTION_HEADER pEachSection = pcwPe.sections;
-	for (int s = 0; s < pcwPe.ntHeaders->FileHeader.NumberOfSections; s++, pEachSection++) {
+    PIMAGE_THUNK_DATA64 pImpObCreateObjectTypeThunk = pcw.GetImportThunk("ntoskrnl.exe", "ObCreateObjectType");
+    PIMAGE_SECTION_HEADER pEachSection = pcw.sections;
+	for (int s = 0; s < pcw.ntHeaders->FileHeader.NumberOfSections; s++, pEachSection++) {
 		if (pEachSection->SizeOfRawData == 0) continue;
 		if (!(pEachSection->Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
 
-        PBYTE sectionStart = Buffer + pEachSection->VirtualAddress;
+        PBYTE sectionStart = pcw.Buffer + pEachSection->VirtualAddress;
         PBYTE sectionEnd = sectionStart + pEachSection->Misc.VirtualSize;
 
         for (PBYTE i=sectionStart;i<sectionEnd-6;i++){
@@ -226,13 +217,11 @@ BOOL GetOriginDataFromPcwAndFltMgrImage(){
             if (*(i+1) != 0x15) continue;
 
             if (*(PLONG)(i+2) + i + 6 == (PBYTE)&pImpObCreateObjectTypeThunk->u1.Function){
-                printf("[ PCW ] addr at 0x%lld", pcwPe.ntHeaders->OptionalHeader.ImageBase + i - Buffer);
+                printf("[ PCW ] addr at 0x%lld", pcw.ntHeaders->OptionalHeader.ImageBase + i - pcw.Buffer);
                 
             }
         }
     }
-
-    VirtualFree(Buffer, pcwPe.sizeOfImage, MEM_RELEASE);
 
     return 0;
 }
@@ -249,48 +238,38 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
 	GetSystemDirectoryA(Path, MAX_PATH);
 	strcat(Path, "\\ntoskrnl.exe");
 
-	HANDLE hNtoskrnl = CreateFileA(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-	if (hNtoskrnl == INVALID_HANDLE_VALUE) return FALSE;
-
-	PBYTE Buffer = (PBYTE)LoadPeImage(hNtoskrnl);
-    CloseHandle(hNtoskrnl);
-
-    if (!Buffer) return FALSE; 
-
-    PE_DESCRIPTOR krnlPe;
-    PeParse(&krnlPe, Buffer);
+	peImage krnl (Path);
 
 	ULONG32 KiServiceTableRVA = qsinf.KiServiceTableAddr - qsinf.KernelBase;
-	PULONG64 KiServiceTableImage = (PULONG64)(Buffer + KiServiceTableRVA);
-	ULONG64 KernelImageBase = krnlPe.ntHeaders->OptionalHeader.ImageBase;
+	PULONG64 KiServiceTableImage = (PULONG64)(krnl.Buffer + KiServiceTableRVA);
+	ULONG64 KernelImageBase = krnl.ntHeaders->OptionalHeader.ImageBase;
 	for (int i = 0; i < SSDT_NUMBERS; i++) {
 		ULONG OriginKiServiceTableEntryRVA = KiServiceTableImage[i] - KernelImageBase;
 		ULONG64 OriginKiServiceTableEntryVA = OriginKiServiceTableEntryRVA + qsinf.KernelBase;
 		OriginSSDTData[i] = OriginKiServiceTableEntryVA;
 	}
 
-	PIMAGE_SECTION_HEADER pSection = krnlPe.sections;
+	PIMAGE_SECTION_HEADER pSection = krnl.sections;
 
-    ULONG ObCreateObjectTypeRVA = PeGetExportRva(&krnlPe, "ObCreateObjectType");
-    ULONG RtlInitUnicodeStringRVA = PeGetExportRva(&krnlPe, "RtlInitUnicodeString");
-    ULONG RtlDuplicateUnicodeStringRVA = PeGetExportRva(&krnlPe, "RtlDuplicateUnicodeString");
-    ULONG memsetRVA = PeGetExportRva(&krnlPe, "memset");
-    ULONG ExAllocatePoolWithTagRVA = PeGetExportRva(&krnlPe, "ExAllocatePoolWithTag");
+    ULONG ObCreateObjectTypeRVA = krnl.GetExportRva("ObCreateObjectType");
+    ULONG RtlInitUnicodeStringRVA = krnl.GetExportRva("RtlInitUnicodeString");
+    ULONG RtlDuplicateUnicodeStringRVA = krnl.GetExportRva("RtlDuplicateUnicodeString");
+    ULONG memsetRVA = krnl.GetExportRva("memset");
+    ULONG ExAllocatePoolWithTagRVA = krnl.GetExportRva("ExAllocatePoolWithTag");
 
 	if(!ObCreateObjectTypeRVA || !RtlInitUnicodeStringRVA){
-		VirtualFree(Buffer, 0, MEM_RELEASE);
 		return FALSE;
 	}
 	
 	ULONG ObCreateObjectTypeExRVA = 0;
-	for(PBYTE i=Buffer+ObCreateObjectTypeRVA;i<Buffer+ObCreateObjectTypeRVA+0x20;i++){
+	for(PBYTE i=krnl.Buffer+ObCreateObjectTypeRVA;i<krnl.Buffer+ObCreateObjectTypeRVA+0x20;i++){
 		if(*(PULONG)i == 0xe8c93345){
-			ObCreateObjectTypeExRVA = (ULONG)(*(PLONG)(i+4)+i-Buffer+8);
+			ObCreateObjectTypeExRVA = (ULONG)(*(PLONG)(i+4)+i-krnl.Buffer+8);
 			break;
         }
 	}
 
-	ULONG64 KernelBase = krnlPe.ntHeaders->OptionalHeader.ImageBase;
+	ULONG64 KernelBase = krnl.ntHeaders->OptionalHeader.ImageBase;
 
     uint8_t *stack_mem = (uint8_t*)malloc(STACK_SIZE); 	// 放静态区，避免爆栈
 
@@ -386,18 +365,18 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
                 us.Length, us.MaximumLength);
     }};
 
-    cpu->ntHeaders = krnlPe.ntHeaders;
-    cpu->ImageBuffer = Buffer;
+    cpu->ntHeaders = krnl.ntHeaders;
+    cpu->ImageBuffer = krnl.Buffer;
     cpu->fullVirtualStart = KernelBase;
     cpu->fullVirtualSize = 0x20000000;
 
     PIMAGE_SECTION_HEADER pEachSection = pSection;
     PBYTE pLastTarget = 0;
-	for (int s = 0; s < krnlPe.ntHeaders->FileHeader.NumberOfSections; s++, pEachSection++) {
+	for (int s = 0; s < krnl.ntHeaders->FileHeader.NumberOfSections; s++, pEachSection++) {
 		if (pEachSection->SizeOfRawData == 0) continue;
 		if (!(pEachSection->Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
 
-        PBYTE sectionStart = Buffer + pEachSection->VirtualAddress;
+        PBYTE sectionStart = krnl.Buffer + pEachSection->VirtualAddress;
         PBYTE sectionEnd = sectionStart + pEachSection->Misc.VirtualSize;
 
         //uNameRVA = sectionStart - Buffer - pEachSection->PointerToRawData + pEachSection->VirtualAddress;
@@ -406,13 +385,13 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
         for (PBYTE i=sectionStart;i<sectionEnd-4;i++){
             if (*(PLONG)(i+1) == Pattern){
                 if (*i == 0xe8){
-					if ((ULONG)(i - Buffer - ObCreateObjectTypeRVA) < 0x20) {
+					if ((ULONG)(i - krnl.Buffer - ObCreateObjectTypeRVA) < 0x20) {
                         Pattern--;
                         continue;
                     }
                     //printf("\ncalling at 0x%X ", FoaToRva(ntHeaders, pSection, i-Buffer));
 					
-                    QueryProcedures(cpu, i, i-Buffer, Buffer, krnlPe.ntHeaders, pSection, KernelBase, &krnlPe);
+                    QueryProcedures(cpu, i, i-krnl.Buffer, krnl.Buffer, krnl.ntHeaders, pSection, KernelBase, krnl);
                 }
             }
 
@@ -422,7 +401,7 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
 	
 	ULONG SeDefaultObjectMethodRVA = 0;
 	PBYTE SeDefault = 0;
-	PBYTE pObCreateObjectTypeEx = Buffer + ObCreateObjectTypeExRVA;
+	PBYTE pObCreateObjectTypeEx = krnl.Buffer + ObCreateObjectTypeExRVA;
 	for(PBYTE i=pObCreateObjectTypeEx;i<pObCreateObjectTypeEx+0x1000;i++){
 		if(*(PULONG)i == 0x98838948 && *(PUSHORT)(i+4) == 0x0 && *(PUCHAR)(i+6) == 0x0){
 			SeDefault = i;
@@ -432,7 +411,7 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
 	ULONG64 SeDefaultObjectMethod = 0;
 	for(PBYTE i=SeDefault;i>(SeDefault-0x40);i--){
 		if(*(PUSHORT)i == 0x8d48 && *(PUCHAR)(i+2) == 0x05){
-			SeDefaultObjectMethodRVA = (ULONG)(*(PLONG)(i+3)+i-Buffer+7);
+			SeDefaultObjectMethodRVA = (ULONG)(*(PLONG)(i+3)+i-krnl.Buffer+7);
 			SeDefaultObjectMethod = SeDefaultObjectMethodRVA + qsinf.KernelBase;
 		}
 	}
@@ -443,11 +422,7 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
 		}
 	}
 
-
-
-
     free(stack_mem);
-	VirtualFree(Buffer, 0, MEM_RELEASE);
 	return TRUE;
 }
 
@@ -463,25 +438,9 @@ BOOL GetOriginSSSDTData(){
 	GetSystemDirectoryA(Win32kPath, MAX_PATH);
 	strcat(Win32kPath, "\\win32k.sys");
 	
-	HANDLE hFile = CreateFileA(Win32kPath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-	if (hFile == INVALID_HANDLE_VALUE) return FALSE;
+	peImage win32k (Win32kPath);
 	
-	DWORD fileSize = GetFileSize(hFile, NULL);
-	if (fileSize == INVALID_FILE_SIZE){
-		CloseHandle(hFile);
-		return FALSE;
-	}
-	
-	PBYTE Buffer = (PBYTE)LoadPeImage(hFile);
-	CloseHandle(hFile);
-    if (!Buffer) {
-        return FALSE;
-    }
-	
-	PE_DESCRIPTOR pe;
-    PeParse(&pe, Buffer);
-	
-	INT8* pDriverEntry = (INT8*)(Buffer + pe.ntHeaders->OptionalHeader.AddressOfEntryPoint);
+	INT8* pDriverEntry = (INT8*)(win32k.Buffer + win32k.ntHeaders->OptionalHeader.AddressOfEntryPoint);
 	PULONG64 W32pServiceTable = NULL;
 	for(INT8* i=pDriverEntry;i<pDriverEntry + 0x500;i++){		// 从DriverEntry开始搜索w32pServiceTable的引用 0x500字节即可
 		UINT8 v0 = *i;
@@ -499,22 +458,20 @@ BOOL GetOriginSSSDTData(){
 			if(1){
 				INT32 v13 = *(PDWORD)(i+13);
 				INT32 v3 = *(PDWORD)(i+3);
-				DWORD W32pServiceTableRVA = v3 + i - (INT8*)Buffer + 7;
-				W32pServiceTable = (PULONG64)(Buffer + W32pServiceTableRVA);
+				DWORD W32pServiceTableRVA = v3 + i - (INT8*)win32k.Buffer + 7;
+				W32pServiceTable = (PULONG64)(win32k.Buffer + W32pServiceTableRVA);
 				break;
 			}
 		}
 	}
 	
 	if(!W32pServiceTable){
-		VirtualFree(Buffer, 0, MEM_RELEASE);
 		return FALSE;
 	}
 	
 	for(int i=0;i<SSSDT_NUMBERS;i++){
-		OriginSSSDTData[i] = W32pServiceTable[i] - pe.ntHeaders->OptionalHeader.ImageBase + qsinf.Win32kBase;
+		OriginSSSDTData[i] = W32pServiceTable[i] - win32k.ntHeaders->OptionalHeader.ImageBase + qsinf.Win32kBase;
 	}
 	
-	VirtualFree(Buffer, 0, MEM_RELEASE);
     return TRUE;
 }
