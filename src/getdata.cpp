@@ -6,7 +6,6 @@
 #include "main.h"
 #include "getdata.h"
 #include "sim.h"
-#include "pe.h"
 
 void hexdump(const void *data, size_t len)
 {
@@ -80,14 +79,14 @@ static BOOL IsFuncPrologue(PBYTE p) {
     return FALSE;
 }
 
-void SimObCreateObjectTypeEx(CPU* cpu){
+void SimObCreateObjectTypeEx(CPU& cpu){
     // ---------- 打印 RCX 指向的 UNICODE_STRING 及其字符串 ----------
-    ULONG64 rcx = readRegister(cpu, ZYDIS_REGISTER_RCX, 8);
-    SIM_LOG("[ObCreateObjectTypeEx] RCX=0x%llX Called at 0x%llX\n", (unsigned long long)rcx, cpu->rip);
+    ULONG64 rcx = cpu.readRegister(ZYDIS_REGISTER_RCX, 8);
+    SIM_LOG("[ObCreateObjectTypeEx] RCX=0x%llX Called at 0x%llX\n", (unsigned long long)rcx, cpu.rip);
 
     if (rcx) {
         UNICODE_STRING us = {0};
-        if (readVirtualMemory(cpu, rcx, sizeof(us), &us)) {
+        if (cpu.readVirtualMemory(rcx, sizeof(us), &us)) {
             SIM_LOG("  UNICODE_STRING { Length=0x%X, MaximumLength=0x%X, Buffer=0x%llX }\n",
                 us.Length, us.MaximumLength, (unsigned long long)us.Buffer);
 
@@ -96,7 +95,7 @@ void SimObCreateObjectTypeEx(CPU* cpu){
                 UINT maxBytes = us.Length;
                 if (maxBytes > 256 * sizeof(WCHAR)) maxBytes = 256 * sizeof(WCHAR);
                 WCHAR wbuf[257] = {0};
-                if (readVirtualMemory(cpu, (ULONG64)us.Buffer, maxBytes, wbuf)) {
+                if (cpu.readVirtualMemory((ULONG64)us.Buffer, maxBytes, wbuf)) {
                     wbuf[maxBytes / sizeof(WCHAR)] = L'\0';
                     // MSVC 下 printf 的 %ls 即宽字符串（等价 C99 的 %ls）
                     SIM_LOG("  TypeName = \"%ls\"\n", wbuf);
@@ -108,16 +107,16 @@ void SimObCreateObjectTypeEx(CPU* cpu){
                 BOOL bEscape = FALSE;
                 for (int i=0;i<42;i++){
                     if (wcscmp(procedureNames[i].ShortName, wbuf) == 0){
-                        ULONG64 rdx = readRegister(cpu, ZYDIS_REGISTER_RDX, 8);
+                        ULONG64 rdx = cpu.readRegister(ZYDIS_REGISTER_RDX, 8);
                         ULONG64 procedures[8];
                         for (int j=0;j<8;j++){
-                            if (readVirtualMemory(cpu, rdx+0x30+j*8, 8, &procedures[j])){
+                            if (cpu.readVirtualMemory(rdx+0x30+j*8, 8, &procedures[j])){
                                 if (procedures[j] != 0){
-                                    procedures[j] = procedures[j] - cpu->fullVirtualStart + cpu->realCodeBase;
+                                    procedures[j] = procedures[j] - cpu.fullVirtualStart + cpu.realCodeBase;
                                 }
                             } else {
                                 procedures[j] = 0;
-                                SIM_ERR("  Cannot access memory at 0x%llX calling at 0x%llX", rdx+0x30+j*8, cpu->rip);
+                                SIM_ERR("  Cannot access memory at 0x%llX calling at 0x%llX", rdx+0x30+j*8, cpu.rip);
                             }
                         }
 
@@ -127,7 +126,7 @@ void SimObCreateObjectTypeEx(CPU* cpu){
                     }
                 }
                 if (!bEscape){
-                    SIM_ERR("  Cannot match name at 0x%llX calling at 0x%llX", (ULONG64)us.Buffer, cpu->rip);
+                    SIM_ERR("  Cannot match name at 0x%llX calling at 0x%llX", (ULONG64)us.Buffer, cpu.rip);
                     //hexdump(wbuf, sizeof(wbuf));
                 }
             } else {
@@ -140,7 +139,81 @@ void SimObCreateObjectTypeEx(CPU* cpu){
     }
 }
 
-BOOL QueryProcedures(CPU* cpu, PBYTE pTarget, ULONG TargetRva, PBYTE Buffer, \
+#define POOL_START  0xD000000000000000
+ULONG UsedPoolSize = 0;
+
+void SimExAllocatePoolWithTag(CPU& cpu){
+    ULONG64 size  = cpu.readRegister(ZYDIS_REGISTER_RDX, 8);
+    cpu.writeRegister(ZYDIS_REGISTER_RAX, 8, POOL_START + UsedPoolSize);
+    UsedPoolSize += size;
+}
+
+void SimMemset(CPU& cpu) {
+    ULONG64 dest = cpu.readRegister(ZYDIS_REGISTER_RCX, 8);
+    ULONG64 val  = cpu.readRegister(ZYDIS_REGISTER_RDX, 8) & 0xFF;
+    ULONG64 size = cpu.readRegister(ZYDIS_REGISTER_R8,  8);
+
+    // 把 val 复制成 8 字节的填充值
+    ULONG64 fill = 0x0101010101010101ULL * val;
+
+    ULONG64 p = dest, remain = size;
+    while (remain > 0) {
+        UINT chunk = (remain > 8) ? 8 : (UINT)remain;
+        if (!cpu.writeVirtualMemory(p, chunk, &fill)) {
+            SIM_ERR("[memset] write fail @0x%llX", (ULONG64)p);
+            break;
+        }
+        p      += chunk;
+        remain -= chunk;
+    }
+
+    // 返回值 = dest（RCX 原值）
+    cpu.writeRegister(ZYDIS_REGISTER_RAX, 8, dest);
+
+    SIM_LOG("[memset] dest=0x%llX val=0x%02llX size=0x%llX",
+            (ULONG64)dest, (ULONG64)val, (ULONG64)size);
+}
+
+void SimRtlInitUnicodeString(CPU& cpu){
+    ULONG64 destAddr = cpu.readRegister(ZYDIS_REGISTER_RCX, 8);
+    ULONG64 srcAddr  = cpu.readRegister(ZYDIS_REGISTER_RDX, 8);
+
+    UNICODE_STRING us;
+    memset(&us, 0, sizeof(us));
+
+    if (srcAddr != 0) {
+        // 逐 WCHAR 扫描源字符串（模拟器不执行真实实现，只能扫描）
+        USHORT length = 0;
+        const USHORT kMaxLen = 0xFFFE;           // MaximumLength 是 USHORT
+        ULONG64 p = srcAddr;
+        for (;;) {
+            WCHAR ch = 0;
+            if (!cpu.readVirtualMemory(p, sizeof(WCHAR), &ch)) {
+                SIM_ERR("[SimRtlInitUnicodeString] read source WCHAR failed @0x%llX", p);
+                return;                          // 源不可读，直接放弃（真实实现在这里也是 UB）
+            }
+            if (ch == L'\0') break;
+            length += sizeof(WCHAR);
+            p      += sizeof(WCHAR);
+            if (length >= kMaxLen) break;        // 防止 USHORT 溢出
+        }
+        us.Length        = length;
+        us.MaximumLength = (USHORT)(length + sizeof(WCHAR));
+        us.Buffer        = (PWSTR)srcAddr;       // 只存指针
+    }
+
+    // 写回目标 UNICODE_STRING（16 字节）
+    if (!cpu.writeVirtualMemory(destAddr, sizeof(UNICODE_STRING), &us)) {
+        SIM_ERR("[SimRtlInitUnicodeString] write dest UNICODE_STRING failed @0x%llX", destAddr);
+        return;
+    }
+
+    // 日志（可选）
+    SIM_LOG("[SimRtlInitUnicodeString] dest=0x%llX src=0x%llX len=%u maxlen=%u",
+            (ULONG64)destAddr,(ULONG64)srcAddr, us.Length, us.MaximumLength);
+}
+
+BOOL QueryProcedures(CPU& cpu, PBYTE pTarget, ULONG TargetRva, PBYTE Buffer, \
         PIMAGE_NT_HEADERS64 ntHeader, PIMAGE_SECTION_HEADER pSection, ULONG64 KernelBase, \
         peImage& pe){
     PRUNTIME_FUNCTION pFunc = pe.FindFunction(TargetRva);
@@ -162,39 +235,36 @@ BOOL QueryProcedures(CPU* cpu, PBYTE pTarget, ULONG TargetRva, PBYTE Buffer, \
 
     PBYTE pStart = 0;
     ULONG Size = 0;
-    memset(&cpu->globalSlots, 0, sizeof(cpu->globalSlots)); // 全部清零，包括所有寄存器、gslots
-    memset(&cpu->regs, 0, sizeof(cpu->regs));
+    memset(&cpu.globalSlots, 0, sizeof(cpu.globalSlots)); // 全部清零，包括所有寄存器、gslots
+    memset(&cpu.regs, 0, sizeof(cpu.regs));
     //memset(&cpu->host_stack, 0, STACK_SIZE);
 	if (!pFunc){
         for (PBYTE i = pTarget; i > pTarget - 0x800; i--){
             if (IsFuncPrologue(i)){
                 pStart = i;
                 Size = pTarget - i;
-                cpu->virtualCodeBase = KernelBase + i-Buffer;
+                cpu.virtualCodeBase = KernelBase + i-Buffer;
                 break;
             }
         }
     } else {
         pStart = Buffer + pFunc->BeginAddress;
         Size = pFunc->EndAddress - pFunc->BeginAddress;
-        cpu->virtualCodeBase = KernelBase + pFunc->BeginAddress;
+        cpu.virtualCodeBase = KernelBase + pFunc->BeginAddress;
     }
 
     if (!pStart) return FALSE;
 
-    cpu->codeBuffer = pStart;
-    cpu->codeSize = Size;
-    cpu->rip = cpu->virtualCodeBase;
-    cpu->regs.values[ZYDIS_REGISTER_RSP] = cpu->stack_high - 0x100;
-    cpu->used_slots_count = 0;
+    cpu.codeBuffer = pStart;
+    cpu.codeSize = Size;
+    cpu.rip = cpu.virtualCodeBase;
+    cpu.regs.values[ZYDIS_REGISTER_RSP] = cpu.stack_high - 0x100;
+    cpu.used_slots_count = 0;
 
-    sim_run(cpu);
+    cpu.sim_run();
 
     return TRUE;
 }
-
-#define POOL_START  0xD000000000000000
-ULONG UsedPoolSize = 0;
 
 BOOL GetOriginDataFromPcwAndFltMgrImage(){
 	CHAR Path[MAX_PATH];
@@ -252,14 +322,6 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
 	PIMAGE_SECTION_HEADER pSection = krnl.sections;
 
     ULONG ObCreateObjectTypeRVA = krnl.GetExportRva("ObCreateObjectType");
-    ULONG RtlInitUnicodeStringRVA = krnl.GetExportRva("RtlInitUnicodeString");
-    ULONG RtlDuplicateUnicodeStringRVA = krnl.GetExportRva("RtlDuplicateUnicodeString");
-    ULONG memsetRVA = krnl.GetExportRva("memset");
-    ULONG ExAllocatePoolWithTagRVA = krnl.GetExportRva("ExAllocatePoolWithTag");
-
-	if(!ObCreateObjectTypeRVA || !RtlInitUnicodeStringRVA){
-		return FALSE;
-	}
 	
 	ULONG ObCreateObjectTypeExRVA = 0;
 	for(PBYTE i=krnl.Buffer+ObCreateObjectTypeRVA;i<krnl.Buffer+ObCreateObjectTypeRVA+0x20;i++){
@@ -273,102 +335,14 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
 
     uint8_t *stack_mem = (uint8_t*)malloc(STACK_SIZE); 	// 放静态区，避免爆栈
 
-    CPU *cpu = (CPU*)malloc(sizeof(CPU));
-    memset(cpu, 0, sizeof(CPU));
-    cpu->host_stack = stack_mem;                        // 映射到主机的栈缓冲区
-    cpu->stack_low = KERNEL_STACK_BASE;                  // 0xC000000000000000
-    cpu->stack_high = KERNEL_STACK_BASE + STACK_SIZE;     // 0xC000000000010000
+    CPU cpu (krnl);
+    cpu.stack(KERNEL_STACK_BASE, KERNEL_STACK_BASE + STACK_SIZE, stack_mem);
 
-    cpu->realCodeBase = qsinf.KernelBase;
-
-    cpu->call_hooks[cpu->n_call_hooks++] = (CallHook){
-        KernelBase + ObCreateObjectTypeExRVA, SimObCreateObjectTypeEx
-    };
-
-    cpu->call_hooks[cpu->n_call_hooks++] = (CallHook){
-        KernelBase + ExAllocatePoolWithTagRVA, 
-        [] (CPU* cpu) {
-            ULONG64 size  = readRegister(cpu, ZYDIS_REGISTER_RDX, 8);
-            writeRegister(cpu, ZYDIS_REGISTER_RAX, 8, POOL_START + UsedPoolSize);
-            UsedPoolSize += size;
-        }
-    };
-
-    cpu->call_hooks[cpu->n_call_hooks++] = (CallHook){
-        KernelBase + memsetRVA,
-        [] (CPU* cpu) {
-            ULONG64 dest = readRegister(cpu, ZYDIS_REGISTER_RCX, 8);
-            ULONG64 val  = readRegister(cpu, ZYDIS_REGISTER_RDX, 8) & 0xFF;
-            ULONG64 size = readRegister(cpu, ZYDIS_REGISTER_R8,  8);
-
-            // 把 val 复制成 8 字节的填充值
-            ULONG64 fill = 0x0101010101010101ULL * val;
-
-            ULONG64 p = dest, remain = size;
-            while (remain > 0) {
-                UINT chunk = (remain > 8) ? 8 : (UINT)remain;
-                if (!writeVirtualMemory(cpu, p, chunk, &fill)) {
-                    SIM_ERR("[memset] write fail @0x%llX", (unsigned long long)p);
-                    break;
-                }
-                p      += chunk;
-                remain -= chunk;
-            }
-
-            // 返回值 = dest（RCX 原值）
-            writeRegister(cpu, ZYDIS_REGISTER_RAX, 8, dest);
-
-            SIM_LOG("[memset] dest=0x%llX val=0x%02llX size=0x%llX",
-                    (unsigned long long)dest, (unsigned long long)val,
-                    (unsigned long long)size);
-        }
-    };
-
-    cpu->call_hooks[cpu->n_call_hooks++] = (CallHook){ KernelBase + RtlInitUnicodeStringRVA, [] (CPU* cpu){
-        ULONG64 destAddr = readRegister(cpu, ZYDIS_REGISTER_RCX, 8);
-        ULONG64 srcAddr  = readRegister(cpu, ZYDIS_REGISTER_RDX, 8);
-
-        UNICODE_STRING us;
-        memset(&us, 0, sizeof(us));
-
-        if (srcAddr != 0) {
-            // 逐 WCHAR 扫描源字符串（模拟器不执行真实实现，只能扫描）
-            USHORT length = 0;
-            const USHORT kMaxLen = 0xFFFE;           // MaximumLength 是 USHORT
-            ULONG64 p = srcAddr;
-            for (;;) {
-                WCHAR ch = 0;
-                if (!readVirtualMemory(cpu, p, sizeof(WCHAR), &ch)) {
-                    SIM_ERR("[SimRtlInitUnicodeString] read source WCHAR failed @0x%llX", p);
-                    return;                          // 源不可读，直接放弃（真实实现在这里也是 UB）
-                }
-                if (ch == L'\0') break;
-                length += sizeof(WCHAR);
-                p      += sizeof(WCHAR);
-                if (length >= kMaxLen) break;        // 防止 USHORT 溢出
-            }
-            us.Length        = length;
-            us.MaximumLength = (USHORT)(length + sizeof(WCHAR));
-            us.Buffer        = (PWSTR)srcAddr;       // 只存指针
-        }
-
-        // 写回目标 UNICODE_STRING（16 字节）
-        if (!writeVirtualMemory(cpu, destAddr, sizeof(UNICODE_STRING), &us)) {
-            SIM_ERR("[SimRtlInitUnicodeString] write dest UNICODE_STRING failed @0x%llX", destAddr);
-            return;
-        }
-
-        // 日志（可选）
-        SIM_LOG("[SimRtlInitUnicodeString] dest=0x%llX src=0x%llX len=%u maxlen=%u",
-                (unsigned long long)destAddr,
-                (unsigned long long)srcAddr,
-                us.Length, us.MaximumLength);
-    }};
-
-    cpu->ntHeaders = krnl.ntHeaders;
-    cpu->ImageBuffer = krnl.Buffer;
-    cpu->fullVirtualStart = KernelBase;
-    cpu->fullVirtualSize = 0x20000000;
+    cpu.realCodeBase = qsinf.KernelBase;
+    cpu.insertCallHook(KernelBase + ObCreateObjectTypeExRVA, SimObCreateObjectTypeEx);
+    cpu.insertCallHookExport("ExAllocatePoolWithTag", SimExAllocatePoolWithTag);
+    cpu.insertCallHookExport("memset", SimMemset);
+    cpu.insertCallHookExport("RtlInitUnicodeString", SimRtlInitUnicodeString);
 
     PIMAGE_SECTION_HEADER pEachSection = pSection;
     PBYTE pLastTarget = 0;

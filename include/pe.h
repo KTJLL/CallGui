@@ -20,6 +20,9 @@ public:
     PIMAGE_RUNTIME_FUNCTION_ENTRY pdata;
     DWORD                         pdataCount;
 
+    peImage(const peImage &) = delete;              // 拷贝构造
+    peImage &operator=(const peImage &) = delete;   // 拷贝赋值
+
     peImage(PCSTR Path);
     ~peImage();
 

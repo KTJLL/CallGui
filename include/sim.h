@@ -4,11 +4,13 @@
 #include <stdio.h>
 #include <stddef.h>
 
+#include <pe.h>
+
 static int g_verbose = 0;
 #define SIM_LOG(...) do { if (g_verbose) { \
-    printf("[sim] ");   printf(__VA_ARGS__); fputc('\n', stdout); } } while (0)
+    printf("[SIMLOG] ");   printf(__VA_ARGS__); fputc('\n', stdout); } } while (0)
 #define SIM_ERR(...) do { \
-    fprintf(stderr, "[sim][ERR] "); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
+    fprintf(stderr, "[SIMERR] "); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
 
 
 // ==============================================================================
@@ -21,8 +23,9 @@ static int g_verbose = 0;
 
 #define STACK_SIZE 0x10000  				// 64KB 栈空间
 
-typedef struct CPU CPU;
-typedef void (*CallHookFn)(CPU* c);
+class CPU;
+
+typedef void (*CallHookFn)(CPU& c);
 typedef struct {
 	ULONG64 addr;
 	CallHookFn fn;
@@ -34,7 +37,8 @@ typedef struct {
     uint8_t  data[SLOT_SIZE];       // 对应数据
 } GlobalSlot;
 
-struct CPU {
+class CPU {
+public:
     ZydisRegisterContext regs;
     ULONG64 rip;
     
@@ -60,10 +64,62 @@ struct CPU {
     
     CallHook call_hooks[8]; 
     int n_call_hooks;
-};
 
-extern BOOL readVirtualMemory(CPU* cpu, ULONG64 addr, UINT size, PVOID Buffer);
-extern BOOL writeVirtualMemory(CPU* cpu, ULONG64 addr, UINT size, PVOID Buffer);
-extern ULONG64 readRegister(CPU* cpu, ZydisRegister reg, unsigned bytesCount);
-extern void writeRegister(CPU* cpu, ZydisRegister reg, unsigned size_bytes, ULONG64 val);
-extern int sim_run(CPU* cpu);
+    peImage *pe;
+
+    CPU(const CPU &) = delete;              // 拷贝构造
+    CPU &operator=(const CPU &) = delete;   // 拷贝赋值
+
+    CPU(peImage& pe);
+    CPU(){};
+
+    void insertCallHook(ULONG64 addr, CallHookFn fn);
+    void insertCallHookExport(PCSTR name, CallHookFn fn);
+
+    void code(const uint8_t* codeBuffer, ULONG64 virtualCodeBase, ULONG64 realCodeBase, size_t codeSize){
+        this->codeBuffer = codeBuffer;
+        this->virtualCodeBase = virtualCodeBase;
+        this->realCodeBase = realCodeBase;
+        this->codeSize = codeSize;
+    }
+
+    void stack(ULONG64 stack_low, ULONG64 stack_high, uint8_t* host_stack){
+        this->stack_low = stack_low;
+        this->stack_high = stack_high;
+        this->host_stack = host_stack;
+    }
+
+    void virtualMem(ULONG64 fullVirtualSize, ULONG64 fullVirtualStart){
+        this->fullVirtualSize = fullVirtualSize;
+        this->fullVirtualStart = fullVirtualStart;
+    }
+
+    BOOL readVirtualMemory(ULONG64 addr, UINT size, PVOID Buffer);
+    BOOL writeVirtualMemory(ULONG64 addr, UINT size, PVOID Buffer);
+    ULONG64 readRegister(ZydisRegister reg, unsigned bytesCount);
+    void writeRegister(ZydisRegister reg, unsigned size_bytes, ULONG64 val);
+    int execStep(const ZydisDecodedInstruction* instruction, const ZydisDecodedOperand* operands);
+    int sim_run();
+
+private:
+    inline int WithinCode(ULONG64 addr, ULONG64 size){
+        return addr >= virtualCodeBase && addr + size < virtualCodeBase + codeSize;
+    }
+
+    inline int WithinStack(ULONG64 addr, ULONG64 size){
+        return addr >= stack_low && addr + size <= stack_high;
+    }
+
+    BOOL readVirtualHost(ULONG64 addr, UINT size, PVOID Buffer);
+    GlobalSlot* FindSlot(ULONG64 Addr);
+    GlobalSlot* InsertSlot(ULONG64 Addr);
+    ULONG64 calcMemAddr(const ZydisDecodedInstruction* instruction, const ZydisDecodedOperand* operands);
+    ULONG64 operandDataRead(const ZydisDecodedInstruction* instruction, \
+                                const ZydisDecodedOperand* operand);
+    
+    void operandDataWrite(const ZydisDecodedInstruction* instruction, \
+                            const ZydisDecodedOperand* operand, ULONG64 value);
+    
+    CallHookFn find_call_hook(ULONG64 addr);
+
+};
