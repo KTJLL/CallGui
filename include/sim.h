@@ -25,11 +25,15 @@ static int g_verbose = 0;
 
 class CPU;
 
-typedef void (*CallHookFn)(CPU& c);
+typedef void (*CallHookFn)(CPU& cpu);
 typedef struct {
 	ULONG64 addr;
 	CallHookFn fn;
 } CallHook;
+typedef struct {
+	ULONG64 thunkAddr;
+	CallHookFn fn;
+} ThunkHook;
 
 // 每个槽管理对齐的8字节数据 用二分查找
 typedef struct {
@@ -42,11 +46,11 @@ public:
     ZydisRegisterContext regs;
     ULONG64 rip;
     
-    ULONG64 realCodeBase;        // 实际代码地址
     ULONG64 virtualCodeBase;     // 虚拟代码地址
     const uint8_t* codeBuffer;    // 实际代码缓冲区
     size_t   codeSize;     // 代码大小
 
+    ULONG64 realStart;
 	ULONG64 fullVirtualSize;
 	ULONG64 fullVirtualStart;
 	
@@ -57,29 +61,28 @@ public:
     ULONG64 stack_low;     // 栈下界
     ULONG64 stack_high;    // 栈上界
     uint8_t* host_stack;    // 实际栈位置
-    
+
     // 脏数据区
     GlobalSlot globalSlots[MAX_GLOBAL_SLOTS];
     int used_slots_count;
-    
-    CallHook call_hooks[8]; 
-    int n_call_hooks;
-
-    peImage *pe;
 
     CPU(const CPU &) = delete;              // 拷贝构造
     CPU &operator=(const CPU &) = delete;   // 拷贝赋值
 
-    CPU(peImage& pe);
+    CPU(peImage& pe, bool defaultStack=true);
     CPU(){};
+
+    ~CPU();
 
     void insertCallHook(ULONG64 addr, CallHookFn fn);
     void insertCallHookExport(PCSTR name, CallHookFn fn);
+    void insertThunkHook(ULONG64 addr, CallHookFn fn);
+    void insertThunkHookImport(PCSTR module, PCSTR funcName, CallHookFn fn);
 
     void code(const uint8_t* codeBuffer, ULONG64 virtualCodeBase, ULONG64 realCodeBase, size_t codeSize){
         this->codeBuffer = codeBuffer;
         this->virtualCodeBase = virtualCodeBase;
-        this->realCodeBase = realCodeBase;
+        this->realStart = realCodeBase;
         this->codeSize = codeSize;
     }
 
@@ -102,6 +105,16 @@ public:
     int sim_run();
 
 private:
+    
+    CallHook call_hooks[8]; 
+    int n_call_hooks;
+    ThunkHook thunk_hooks[8];
+    int n_thunk_hooks;
+
+    peImage *pe;
+    
+    bool bDefaultStack;
+
     inline int WithinCode(ULONG64 addr, ULONG64 size){
         return addr >= virtualCodeBase && addr + size < virtualCodeBase + codeSize;
     }
@@ -121,5 +134,6 @@ private:
                             const ZydisDecodedOperand* operand, ULONG64 value);
     
     CallHookFn find_call_hook(ULONG64 addr);
+    CallHookFn find_thunk_hook(ULONG64 addr);
 
 };

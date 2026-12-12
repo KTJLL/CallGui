@@ -4,7 +4,7 @@
 
 #include "sim.h"
 
-CPU::CPU(peImage& pe){
+CPU::CPU(peImage& pe, bool defaultStack){
     memset(this, 0, sizeof(*this));
     fullVirtualSize = pe.sizeOfImage;
     fullVirtualStart = pe.ntHeaders->OptionalHeader.ImageBase;
@@ -12,6 +12,24 @@ CPU::CPU(peImage& pe){
     ntHeaders = pe.ntHeaders;
     ImageBuffer = pe.Buffer;
     this->pe = &pe;
+
+    bDefaultStack = defaultStack;
+    if (bDefaultStack){
+        uint8_t *stack_mem = (uint8_t*)malloc(STACK_SIZE);
+        stack(KERNEL_STACK_BASE, KERNEL_STACK_BASE + STACK_SIZE, stack_mem);
+    }
+}
+
+CPU::~CPU(){
+    if (bDefaultStack){
+        free(host_stack);
+    }
+}
+
+void CPU::insertThunkHook(ULONG64 addr, CallHookFn fn){
+    thunk_hooks[n_thunk_hooks].thunkAddr = addr;
+    thunk_hooks[n_thunk_hooks].fn = fn;
+    n_thunk_hooks ++;
 }
 
 void CPU::insertCallHook(ULONG64 addr, CallHookFn fn){
@@ -247,6 +265,14 @@ CallHookFn CPU::find_call_hook(ULONG64 addr) {
     return NULL;
 }
 
+// 线性查找 Thunk Hook
+CallHookFn CPU::find_thunk_hook(ULONG64 addr) {
+    for (int i = 0; i < n_thunk_hooks; ++i) {
+        if (thunk_hooks[i].thunkAddr == addr) return call_hooks[i].fn;
+    }
+    return NULL;
+}
+
 // ==============================================================================
 // 指令执行
 // ==============================================================================
@@ -326,15 +352,22 @@ int CPU::execStep(const ZydisDecodedInstruction* instruction, const ZydisDecoded
         case ZYDIS_MNEMONIC_CALL:
             if (operand_count >= 1) {
                 ULONG64 target = 0;
+                CallHookFn targetHookFunction = 0;
                 // 解析目标地址
-                if (operands[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) 
+                if (operands[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE){
                     ZydisCalcAbsoluteAddress(instruction, &operands[0], rip, &target);
-                else if (operands[0].type == ZYDIS_OPERAND_TYPE_MEMORY) 
-                    readVirtualMemory(calcMemAddr(instruction, &operands[0]), 8, &target);
-                else if (operands[0].type == ZYDIS_OPERAND_TYPE_REGISTER) 
+                    targetHookFunction = find_call_hook(target);
+                }
+                else if (operands[0].type == ZYDIS_OPERAND_TYPE_MEMORY){
+                    //readVirtualMemory(calcMemAddr(instruction, &operands[0]), 8, &target);
+                    target = calcMemAddr(instruction, &operands[0]);
+                    targetHookFunction = find_thunk_hook(target);
+                }
+                else if (operands[0].type == ZYDIS_OPERAND_TYPE_REGISTER){
                     target = operandDataRead(instruction, &operands[0]);
-
-                CallHookFn targetHookFunction = find_call_hook(target);
+                    targetHookFunction = find_call_hook(target);
+                }
+                
                 if (targetHookFunction) {
                     ULONG64 saved_rsp = RSP;
                     RSP -= 8;

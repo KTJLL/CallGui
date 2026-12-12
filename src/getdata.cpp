@@ -112,7 +112,7 @@ void SimObCreateObjectTypeEx(CPU& cpu){
                         for (int j=0;j<8;j++){
                             if (cpu.readVirtualMemory(rdx+0x30+j*8, 8, &procedures[j])){
                                 if (procedures[j] != 0){
-                                    procedures[j] = procedures[j] - cpu.fullVirtualStart + cpu.realCodeBase;
+                                    procedures[j] = procedures[j] - cpu.fullVirtualStart + cpu.realStart;
                                 }
                             } else {
                                 procedures[j] = 0;
@@ -274,6 +274,10 @@ BOOL GetOriginDataFromPcwAndFltMgrImage(){
 	peImage pcw (Path);
 
     PIMAGE_THUNK_DATA64 pImpObCreateObjectTypeThunk = pcw.GetImportThunk("ntoskrnl.exe", "ObCreateObjectType");
+
+    CPU cpu (pcw);
+    
+
     PIMAGE_SECTION_HEADER pEachSection = pcw.sections;
 	for (int s = 0; s < pcw.ntHeaders->FileHeader.NumberOfSections; s++, pEachSection++) {
 		if (pEachSection->SizeOfRawData == 0) continue;
@@ -333,12 +337,9 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
 
 	ULONG64 KernelBase = krnl.ntHeaders->OptionalHeader.ImageBase;
 
-    uint8_t *stack_mem = (uint8_t*)malloc(STACK_SIZE); 	// 放静态区，避免爆栈
-
     CPU cpu (krnl);
-    cpu.stack(KERNEL_STACK_BASE, KERNEL_STACK_BASE + STACK_SIZE, stack_mem);
 
-    cpu.realCodeBase = qsinf.KernelBase;
+    cpu.realStart = qsinf.KernelBase;
     cpu.insertCallHook(KernelBase + ObCreateObjectTypeExRVA, SimObCreateObjectTypeEx);
     cpu.insertCallHookExport("ExAllocatePoolWithTag", SimExAllocatePoolWithTag);
     cpu.insertCallHookExport("memset", SimMemset);
@@ -395,8 +396,6 @@ BOOL GetOriginDataFromNtOsKrnlImage() {
 			procedureVAs[i][5] = SeDefaultObjectMethod;
 		}
 	}
-
-    free(stack_mem);
 	return TRUE;
 }
 
