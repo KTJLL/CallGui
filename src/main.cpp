@@ -1796,6 +1796,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 	printf("[ INIT ] Create window done. Use %.0f ms\n", difftime(clock(), eachTime));
 	
 	GetOriginSSSDTData();
+	GetOriginDataFromPcwAndFltMgrImage();
 	
 	printf("[ INIT ] All done. Use %.0f ms\n", difftime(clock(), startTime));
 
