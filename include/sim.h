@@ -7,7 +7,9 @@
 #include <pe.h>
 
 extern int g_verbose;
-#define SIM_LOG(...) do { if (g_verbose) { \
+#define SIM_INF(...) do { if (g_verbose>=2) { \
+    printf("[SIMINF] ");   printf(__VA_ARGS__); fputc('\n', stdout); } } while (0)
+#define SIM_LOG(...) do { if (g_verbose>=1) { \
     printf("[SIMLOG] ");   printf(__VA_ARGS__); fputc('\n', stdout); } } while (0)
 #define SIM_ERR(...) do { \
     fprintf(stderr, "[SIMERR] "); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } while (0)
@@ -26,6 +28,7 @@ extern int g_verbose;
 class CPU;
 
 typedef void (*CallHookFn)(CPU& cpu);
+
 typedef struct {
 	ULONG64 addr;
 	CallHookFn fn;
@@ -106,10 +109,10 @@ public:
 
 private:
     
-    CallHook call_hooks[8]; 
+    CallHook call_hooks[16]; 
     int n_call_hooks;
-    ThunkHook thunk_hooks[8];
-    int n_thunk_hooks;
+
+    ULONG64 CurFuncThunkAddr;
 
     peImage *pe;
     

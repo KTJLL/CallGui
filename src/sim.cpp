@@ -10,10 +10,13 @@ CPU::CPU(peImage& pe, bool defaultStack){
     //memset(this, 0, sizeof(*this));
     fullVirtualSize = pe.sizeOfImage;
     fullVirtualStart = pe.ntHeaders->OptionalHeader.ImageBase;
+
     n_call_hooks = 0;
-    n_thunk_hooks = 0;
-    memset(thunk_hooks, 0, sizeof(thunk_hooks));
+    CurFuncThunkAddr = 0xE000000000000000;
     memset(call_hooks, 0, sizeof(call_hooks));
+
+    used_slots_count = 0;
+    memset(globalSlots, 0, sizeof(globalSlots));
 
     ntHeaders = pe.ntHeaders;
     ImageBuffer = pe.Buffer;
@@ -34,9 +37,16 @@ CPU::~CPU(){
 }
 
 void CPU::insertThunkHook(ULONG64 addr, CallHookFn fn){
-    thunk_hooks[n_thunk_hooks].thunkAddr = addr;
+    /*thunk_hooks[n_thunk_hooks].thunkAddr = addr;
     thunk_hooks[n_thunk_hooks].fn = fn;
-    n_thunk_hooks ++;
+    n_thunk_hooks ++;*/
+    if (!writeVirtualMemory(addr, 8, &CurFuncThunkAddr)){
+        SIM_ERR("Failed to write thunk addr at 0x%llX thunk= 0x%llX, fn= 0x%llX", addr, CurFuncThunkAddr, fn);
+        return;
+    }
+    SIM_LOG("Successfully write thunk at 0x%llX", addr);
+    insertCallHook(CurFuncThunkAddr, fn);
+    CurFuncThunkAddr += 16;
 }
 
 void CPU::insertThunkHookImport(PCSTR module, PCSTR funcName, CallHookFn fn){
@@ -280,14 +290,6 @@ CallHookFn CPU::find_call_hook(ULONG64 addr) {
     return NULL;
 }
 
-// 线性查找 Thunk Hook
-CallHookFn CPU::find_thunk_hook(ULONG64 addr) {
-    for (int i = 0; i < n_thunk_hooks; ++i) {
-        if (thunk_hooks[i].thunkAddr == addr) return thunk_hooks[i].fn;
-    }
-    return NULL;
-}
-
 // ==============================================================================
 // 指令执行
 // ==============================================================================
@@ -374,9 +376,12 @@ int CPU::execStep(const ZydisDecodedInstruction* instruction, const ZydisDecoded
                     targetHookFunction = find_call_hook(target);
                 }
                 else if (operands[0].type == ZYDIS_OPERAND_TYPE_MEMORY){
-                    //readVirtualMemory(calcMemAddr(instruction, &operands[0]), 8, &target);
-                    target = calcMemAddr(instruction, &operands[0]);
-                    targetHookFunction = find_thunk_hook(target);
+                    ULONG64 ThunkAddr = calcMemAddr(instruction, &operands[0]);
+                    readVirtualMemory(ThunkAddr, 8, &target);
+                    targetHookFunction = find_call_hook(target);
+                    if (!targetHookFunction) {
+                        SIM_LOG("Failed to read extern func at thunk 0x%llX", ThunkAddr);
+                    }
                 }
                 else if (operands[0].type == ZYDIS_OPERAND_TYPE_REGISTER){
                     target = operandDataRead(instruction, &operands[0]);
@@ -447,7 +452,7 @@ int CPU::sim_run() {
         int done = execStep(&in, ops);
 
         // 4. 单行日志输出
-        SIM_LOG("#%-4d RIP=0x%llx | %-30s", n, (unsigned long long)current_rip, asm_text);
+        SIM_INF("#%-4d RIP=0x%llx | %-30s", n, (unsigned long long)current_rip, asm_text);
 
         if (done) break;
         
