@@ -1,4 +1,4 @@
-#ifndef _MAIN_H
+#ifndef _MAIN_H_
 #define _MAIN_H_
 
 #include <windows.h>
@@ -6,6 +6,7 @@
 #include <commctrl.h>
 
 #include "defines.h"
+#include "getdata/getdata.h"
 
 enum {
 	ID_TAB_CONTROL_MAIN = 0x0000,
@@ -333,9 +334,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 void ReleaseReg(HKEY hKey);
 LRESULT CALLBACK WndPageKernelHookProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lParam);
 BOOL QuerySSDTFunctions(HWND hwndListView);
-BOOL GetOriginDataFromNtOsKrnlImage();
-BOOL GetOriginSSSDTData();
-BOOL GetOriginDataFromPcwImage(ULONG64 Base);
-BOOL GetOriginDataFromFltMgrImage(ULONG64 Base);
+BOOL GetOriginData();
+BOOL GetSSSDTData();
+BOOL GetObjectFromPcwImage(ULONG64 Base);
+BOOL GetObjectFromFltMgr(ULONG64 Base);
 
 #endif

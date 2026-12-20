@@ -11,6 +11,9 @@
 
 #include "defines.h"
 #include "main.h"
+#include "core/logger.h"
+
+#include "getdata/getdata.h"
 
 HANDLE hSys = INVALID_HANDLE_VALUE;
 HWND hThreadWnd, hMainWnd, hHandleWnd, hWindowWnd, hModuleWnd, hInfoTextWnd;
@@ -1675,6 +1678,8 @@ bool InitWindow(PMSG msg, HINSTANCE hInstance, time_t startTime, time_t eachTime
 
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
 	//puts("Main program start!");
+
+	Logger::setVerbose(Logger::LEVEL_ERROR);
 	
 	time_t startTime = clock(), eachTime = clock();
 
@@ -1782,7 +1787,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 		//return 0;
 	}
 
-	if (!GetOriginDataFromNtOsKrnlImage()){
+	if (!GetOriginData()){
 		printf("[ ERROR ] Cannot get data. Use %.0f ms\n", difftime(clock(), eachTime));
 	} else {
 		printf("[ INIT ] Get data done. Use %.0f ms\n", difftime(clock(), eachTime));
@@ -1797,25 +1802,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 	}
 	
 	printf("[ INIT ] Create window done. Use %.0f ms\n", difftime(clock(), eachTime));
-	
-	GetOriginSSSDTData();
-
-	DWORD dwReturn;
-	PQUERY_DRIVERS_INFORMATION pQinf = (PQUERY_DRIVERS_INFORMATION)malloc(sizeof(QUERY_DRIVERS_INFORMATION));
-	if(DeviceIoControl(hSys, CTL_CODE_QUERY_DRIVER_INFORMATION, NULL, 0, pQinf, sizeof(QUERY_DRIVERS_INFORMATION), &dwReturn, NULL)){
-		for (int i=0;i<pQinf->numberOfDrivers;i++){
-			if(_wcsnicmp(pQinf->infos[i].Name, L"pcw.sys", sizeof(pQinf->infos[i].Name)) == 0){
-				GetOriginDataFromPcwImage(pQinf->infos[i].Base);
-			}
-
-			if (_wcsnicmp(pQinf->infos[i].Name, L"FltMgr.sys", sizeof(pQinf->infos[i].Name)) == 0){
-				GetOriginDataFromFltMgrImage(pQinf->infos[i].Base);
-			}
-		}
-	} else {
-		int a = GetLastError();
-	}
-	
 	printf("[ INIT ] All done. Use %.0f ms\n", difftime(clock(), startTime));
 
 	while (GetMessage(&msg, NULL, 0, 0) > 0) {

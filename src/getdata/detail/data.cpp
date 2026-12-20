@@ -1,5 +1,7 @@
 #include <windows.h>
 
+#include "getdata/getdata.h"
+
 ULONG64 OriginSSDTData[SSDT_NUMBERS];
 const char* ssdtfunc[SSDT_NUMBERS] = {
     "MapUserPhysicalPagesScatter", 
@@ -1282,3 +1284,5 @@ const PROCEDURE_NAMES procedureNames[42] = {
 };
 
 ULONG64 procedureVAs[42][8];
+
+BOOL GetOriginData();

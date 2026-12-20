@@ -1,3 +1,6 @@
+#ifndef _PE_H_
+#define _PE_H_
+
 #include <windows.h>
 #include <string.h>
 
@@ -37,3 +40,5 @@ private:
     static BOOL ReadAt(HANDLE hFile, DWORD64 off, void *buf, DWORD size);
     BOOL Load(HANDLE hFile);
 };
+
+#endif

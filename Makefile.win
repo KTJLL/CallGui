@@ -4,41 +4,53 @@ WINDRES  = x86_64-w64-mingw32-windres
 BUILD    = build
 BIN      = $(BUILD)/call.exe
 
-# 自动发现 src/ 下所有 .cpp（含子目录）
-SRCS     = $(wildcard src/*.cpp) $(wildcard src/*/*.cpp)
-OBJS     = $(patsubst src/%.cpp,$(BUILD)/%.o,$(SRCS))
-RES_OBJS = $(BUILD)/res/appres.o
-ZYD_OBJS = subproj/zydis/build-win/libZydis.a \
-           subproj/zydis/build-win/zycore/libZycore.a
-ALL_OBJS = $(OBJS) $(RES_OBJS) $(ZYD_OBJS)
+# 用 find 自动发现 src/ 下任意深度的 .cpp（替代 4 层 wildcard）
+SRCS     := $(shell find src -name '*.cpp')
+OBJS     := $(patsubst src/%.cpp,$(BUILD)/%.o,$(SRCS))
+RES_OBJS := $(BUILD)/res/appres.o
+ZYD_OBJS := subproj/zydis/build-win/libZydis.a \
+            subproj/zydis/build-win/zycore/libZycore.a
+ALL_OBJS := $(OBJS) $(RES_OBJS) $(ZYD_OBJS)
 
-LIBS     = -lcomctl32 -lgdi32 -lpsapi -static -mconsole
+LIBS     := -lcomctl32 -lgdi32 -lpsapi -static -mconsole
 
-INCLUDES = -Isrc -Iinclude \
-           -Isubproj/zydis/include \
-           -Isubproj/zydis/dependencies/zycore/include
+# 头文件路径和编译选项分离
+INCLUDES := -Isrc -Iinclude \
+            -Isubproj/zydis/include \
+            -Isubproj/zydis/dependencies/zycore/include
 
-CXXFLAGS = -O2 -g -finput-charset=utf-8 -fexec-charset=gbk $(INCLUDES)
-RCFLAGS  = $(INCLUDES) -Ires
+CXXFLAGS := -O2 -g -pipe -finput-charset=utf-8 -fexec-charset=gbk $(INCLUDES)
+DEPFLAGS := -MMD -MP                # 自动生成头文件依赖
+RCFLAGS  := $(INCLUDES) -Ires
+LDFLAGS  := -Wl,-Map=$(BUILD)/output.map
 
-RM       = rm -f
-MKDIR    = mkdir -p
+RM       := rm -f
+MKDIR    := mkdir -p
+
+# 自动检测并行数；如果用户已传 -j 则尊重用户的选择
+JOBS := $(shell nproc 2>/dev/null || echo 4)
+ifeq ($(filter -j%,$(MAKEFLAGS)),)
+  MAKEFLAGS += -j$(JOBS)
+endif
 
 .PHONY: all clean
 
 all: $(BIN)
 
+# 链接时只传 LDFLAGS + LIBS，不再重复传 CXXFLAGS
 $(BIN): $(ALL_OBJS)
-	$(CPP) $(ALL_OBJS) -o "$(BIN)" $(CXXFLAGS) $(LIBS) -flto=auto -Wl,-Map=$(BUILD)/output.map
+	$(CPP) $(ALL_OBJS) -o "$(BIN)" $(LDFLAGS) $(LIBS)
 
-# 保留 src 相对路径到 build 下
 $(BUILD)/%.o: src/%.cpp
 	@$(MKDIR) $(dir $@)
-	$(CPP) -c $< -o $@ $(CXXFLAGS)
+	$(CPP) -c $< -o $@ $(CXXFLAGS) $(DEPFLAGS)
 
 $(BUILD)/res/appres.o: res/app.rc res/app.manifest
 	@$(MKDIR) $(dir $@)
 	$(WINDRES) res/app.rc -o $@ -O coff $(RCFLAGS)
+
+# 把生成的头文件依赖 .d 文件 include 进来
+-include $(OBJS:.o=.d)
 
 clean:
 	$(RM) -r $(BUILD)
