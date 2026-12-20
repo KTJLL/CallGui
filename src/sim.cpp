@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include "sim.h"
+#include "core/logger.h"
 
 int g_verbose = 0;
 
@@ -41,10 +42,10 @@ void CPU::insertThunkHook(ULONG64 addr, CallHookFn fn){
     thunk_hooks[n_thunk_hooks].fn = fn;
     n_thunk_hooks ++;*/
     if (!writeVirtualMemory(addr, 8, &CurFuncThunkAddr)){
-        SIM_ERR("Failed to write thunk addr at 0x%llX thunk= 0x%llX, fn= 0x%llX", addr, CurFuncThunkAddr, fn);
+        Logger::error("sim", "Failed to write thunk addr at 0x%llX thunk= 0x%llX, fn= 0x%llX", addr, CurFuncThunkAddr, fn);
         return;
     }
-    SIM_LOG("Successfully write thunk at 0x%llX", addr);
+    Logger::info("sim", "Successfully write thunk at 0x%llX", addr);
     insertCallHook(CurFuncThunkAddr, fn);
     CurFuncThunkAddr += 16;
 }
@@ -94,7 +95,7 @@ GlobalSlot* CPU::InsertSlot(ULONG64 Addr){
 	int usedCount = used_slots_count;
 	GlobalSlot* slots = globalSlots;
 	if (usedCount >= MAX_GLOBAL_SLOTS){
-		SIM_ERR("[SIM] Error to allocate new slot at addr 0x%llX", Addr);
+		Logger::error("sim", "[SIM] Error to allocate new slot at addr 0x%llX", Addr);
 		return NULL;
 	}
 
@@ -380,7 +381,7 @@ int CPU::execStep(const ZydisDecodedInstruction* instruction, const ZydisDecoded
                     readVirtualMemory(ThunkAddr, 8, &target);
                     targetHookFunction = find_call_hook(target);
                     if (!targetHookFunction) {
-                        SIM_LOG("Failed to read extern func at thunk 0x%llX", ThunkAddr);
+                        Logger::info("sim", "Failed to read extern func at thunk 0x%llX", ThunkAddr);
                     }
                 }
                 else if (operands[0].type == ZYDIS_OPERAND_TYPE_REGISTER){
@@ -394,7 +395,7 @@ int CPU::execStep(const ZydisDecodedInstruction* instruction, const ZydisDecoded
                     writeVirtualMemory(RSP, 8, &next_rip); // 压返回地址
                     targetHookFunction(*this);                   // 执行 Hook
                     RSP = saved_rsp;                           // 模拟 ret 恢复栈
-                    //SIM_LOG("  -> CallHook @0x%llx", (unsigned long long)target);
+                    //Logger::info("sim", "  -> CallHook @0x%llx", (unsigned long long)target);
                 }
             }
             break;
@@ -435,11 +436,11 @@ int CPU::sim_run() {
 
         // 1. 解码指令
         if (!ZYAN_SUCCESS(ZydisDecoderDecodeInstruction(&dec, &ctx, codeBuffer + off, (ZyanUSize)(codeSize - off), &in))) {
-            SIM_ERR("Decode Instruction Failed @ 0x%llx", (unsigned long long)rip);
+            Logger::error("sim", "Decode Instruction Failed @ 0x%llx", (unsigned long long)rip);
             return -1;
         }
         if (!ZYAN_SUCCESS(ZydisDecoderDecodeOperands(&dec, &ctx, &in, ops, in.operand_count))) {
-            SIM_ERR("Decode Operands Failed @ 0x%llx", (unsigned long long)rip);
+            Logger::error("sim", "Decode Operands Failed @ 0x%llx", (unsigned long long)rip);
             return -1;
         }
 
@@ -452,13 +453,13 @@ int CPU::sim_run() {
         int done = execStep(&in, ops);
 
         // 4. 单行日志输出
-        SIM_INF("#%-4d RIP=0x%llx | %-30s", n, (unsigned long long)current_rip, asm_text);
+        Logger::debug("sim", "#%-4d RIP=0x%llx | %-30s", n, (unsigned long long)current_rip, asm_text);
 
         if (done) break;
         
         ++n;
         if (n > 2000) {
-            SIM_ERR("Too many instructions (possible infinite loop)");
+            Logger::error("sim", "Too many instructions (possible infinite loop)");
             return -1;
         }
     }
