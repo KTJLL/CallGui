@@ -77,7 +77,7 @@ BOOL ShowMenu(HWND hwnd, HMENU hMenu, LPARAM lParam) {
 	return TRUE;
 }
 
-BOOL ShowWindowWithLock(HWND hwndCur, HWND hwndTar, LPCSTR name1, LPCSTR name2, HWND hwndListView, INT iSelectItem, INT itemIndex) {
+BOOL ShowWindowWithLock(HWND hwndCur, HWND hwndTar, LPCSTR masterName, LPCSTR subName, HWND hwndListView, INT iSelectItem, INT itemIndex) {
 	if (iSelectItem == -1) return FALSE;
 	ULONG64 dwID = GetDwordByISelectItem(hwndListView, iSelectItem, itemIndex);
 	if (!dwID) return FALSE;
@@ -86,12 +86,13 @@ BOOL ShowWindowWithLock(HWND hwndCur, HWND hwndTar, LPCSTR name1, LPCSTR name2, 
 	ShowWindow(hwndTar, SW_SHOW);
 	EnableWindow(hwndCur, FALSE);
 	SetForegroundWindow(hwndTar);
-	CHAR Full[MAX_PATH], temp1[MAX_PATH];
-	sprintf(temp1, "[%lld]的", dwID);
+	CHAR Full[MAX_PATH];
+	/*snprintf(temp1, sizeof(temp1), "[%lld]的", dwID);
 	strcpy(Full, name1);
 	strcat(Full, temp1);
 	strcat(Full, name2);
-	strcat(Full, "信息");
+	strcat(Full, "信息");*/
+	snprintf(Full, sizeof(Full), "%s[%lld]的%s信息", masterName, dwID, subName);
 	SetWindowText(hwndTar, Full);
 	return TRUE;
 }
@@ -125,7 +126,7 @@ BOOL AddProcessImageList(HIMAGELIST hImageList, HANDLE hProcess, _QueryFullProce
 		ExtractIconExA(ImagePath, 0, NULL, &SmallIcon, 1);
 		if (!SmallIcon) {
 			/*CHAR Buffer[MAX_PATH];
-			sprintf(Buffer, "%ld  %s", GetLastError(), ImagePath);
+			snprintf(Buffer, sizeof(Buffer), "%ld  %s", GetLastError(), ImagePath);
 			MessageBox(NULL, Buffer, "2", MB_OK);*/
 			SmallIcon = LoadIconA(NULL, IDI_APPLICATION);
 		}
@@ -187,12 +188,12 @@ BOOL QueryProcess(HWND hwndListView) {
 		CloseHandle(hProcess);
 
 		lvi.iSubItem = 1;	// PID
-		sprintf(Buffer, "%ld", pQpin->ProcessInformation[index].dwPID);
+		snprintf(Buffer, sizeof(Buffer), "%ld", pQpin->ProcessInformation[index].dwPID);
 		lvi.pszText = Buffer;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
 		lvi.iSubItem ++;	// 父PID
-		sprintf(Buffer, "%ld", pQpin->ProcessInformation[index].ParentPID);
+		snprintf(Buffer, sizeof(Buffer), "%ld", pQpin->ProcessInformation[index].ParentPID);
 		//lvi.pszText = Buffer;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
@@ -201,7 +202,7 @@ BOOL QueryProcess(HWND hwndListView) {
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
 		lvi.iSubItem ++;	// EPROCESS
-		sprintf(Buffer, "0x%016llX", pQpin->ProcessInformation[index].EProcessAddr);
+		snprintf(Buffer, sizeof(Buffer), "0x%016llX", pQpin->ProcessInformation[index].EProcessAddr);
 		lvi.pszText = Buffer;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
@@ -211,7 +212,7 @@ BOOL QueryProcess(HWND hwndListView) {
 		lvi.iItem ++;
 	}
 	CHAR TextBuffer[MAX_PATH];
-	sprintf(TextBuffer, "进程: %d", pQpin->numberOfProcess);
+	snprintf(TextBuffer, sizeof(TextBuffer), "进程: %d", pQpin->numberOfProcess);
 	SetWindowText(hInfoTextWnd, TextBuffer);
 	free(pQpin);
 	ShowWindow(hwndListView, SW_SHOW);
@@ -281,15 +282,15 @@ BOOL QuerySSDTFunctions(HWND hwndListView) {
 	lvi.pszText = Buffer;
 	while (index < SSDT_NUMBERS) {
 		lvi.iSubItem = 0;
-		sprintf(Buffer, "%d", index);
+		snprintf(Buffer, sizeof(Buffer), "%d", index);
 		SendMessage(hwndListView, LVM_INSERTITEM, 0, (LPARAM)&lvi);
 
 		lvi.iSubItem ++;
-		sprintf(Buffer, "Nt%s", ssdtfunc[index]);
+		snprintf(Buffer, sizeof(Buffer), "Nt%s", ssdtfunc[index]);
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
 		lvi.iSubItem ++;
-		sprintf(Buffer, "0x%016llX", OriginSSDTData[index]);
+		snprintf(Buffer, sizeof(Buffer), "0x%016llX", OriginSSDTData[index]);
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
 		lvi.iSubItem ++;
@@ -302,14 +303,14 @@ BOOL QuerySSDTFunctions(HWND hwndListView) {
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
 		lvi.iSubItem ++;
-		sprintf(Buffer, "0x%016llX", pQsin.Addrs[index]);
+		snprintf(Buffer, sizeof(Buffer), "0x%016llX", pQsin.Addrs[index]);
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
 		index++;
 		lvi.iItem ++;
 	}
 	//free(pQsin);
-	sprintf(Buffer, "SSDT函数: %d 被挂钩函数: %d", SSDT_NUMBERS, hookedCount);
+	snprintf(Buffer, sizeof(Buffer), "SSDT函数: %d 被挂钩函数: %d", SSDT_NUMBERS, hookedCount);
 	SetWindowText(hInfoTextWnd, Buffer);
 	ShowWindow(hwndListView, SW_SHOW);
 	return TRUE;
@@ -336,15 +337,15 @@ BOOL QuerySSSDTFunctions(HWND hwndListView) {
 	lvi.pszText = Buffer;
 	while (index < SSSDT_NUMBERS) {
 		lvi.iSubItem = 0;
-		sprintf(Buffer, "%d", index);
+		snprintf(Buffer, sizeof(Buffer), "%d", index);
 		SendMessage(hwndListView, LVM_INSERTITEM, 0, (LPARAM)&lvi);
 
 		lvi.iSubItem ++;
-		sprintf(Buffer, "Nt%s", sssdtfunc[index]);
+		snprintf(Buffer, sizeof(Buffer), "Nt%s", sssdtfunc[index]);
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
 		lvi.iSubItem ++;
-		sprintf(Buffer, "0x%016llX", OriginSSSDTData[index]);
+		snprintf(Buffer, sizeof(Buffer), "0x%016llX", OriginSSSDTData[index]);
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
 		lvi.iSubItem ++;
@@ -357,7 +358,7 @@ BOOL QuerySSSDTFunctions(HWND hwndListView) {
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
 		lvi.iSubItem ++;
-		sprintf(Buffer, "0x%016llX", pQsin.Addrs[index]);
+		snprintf(Buffer, sizeof(Buffer), "0x%016llX", pQsin.Addrs[index]);
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 		//printf("Nt%s 0x%016llx\n", sssdtfunc[index], pQsin.Addrs[index]);
 		index++;
@@ -365,7 +366,7 @@ BOOL QuerySSSDTFunctions(HWND hwndListView) {
 		
 	}
 	//free(pQsin);
-	sprintf(Buffer, "SSSDT函数: %d 被挂钩函数: %d", SSSDT_NUMBERS, hookedCount);
+	snprintf(Buffer, sizeof(Buffer), "SSSDT函数: %d 被挂钩函数: %d", SSSDT_NUMBERS, hookedCount);
 	SetWindowText(hInfoTextWnd, Buffer);
 	ShowWindow(hwndListView, SW_SHOW);
 	return TRUE;
@@ -413,7 +414,7 @@ BOOL QueryObjectHook(HWND hwndListView){
 			SendMessage(hwndListView, LVM_INSERTITEM, 0, (LPARAM)&lvi);
 
 			lvi.iSubItem ++;
-			sprintf(Buffer, "-");
+			snprintf(Buffer, sizeof(Buffer), "-");
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
 			lvi.iSubItem ++;
@@ -421,11 +422,11 @@ BOOL QueryObjectHook(HWND hwndListView){
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
 			lvi.iSubItem ++;
-			sprintf(Buffer, "0x%016llX", Addr);
+			snprintf(Buffer, sizeof(Buffer), "0x%016llX", Addr);
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
 			lvi.iSubItem ++;
-			sprintf(Buffer, "PsProcessType");
+			snprintf(Buffer, sizeof(Buffer), "PsProcessType");
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
 			index++;
@@ -462,7 +463,7 @@ BOOL QueryObjectHook(HWND hwndListView){
 			SendMessage(hwndListView, LVM_INSERTITEM, 0, (LPARAM)&lvi);
 
 			lvi.iSubItem ++;
-			sprintf(Buffer, "0x%016llX", (ULONG64)procedureVAs[index][i]);
+			snprintf(Buffer, sizeof(Buffer), "0x%016llX", (ULONG64)procedureVAs[index][i]);
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
 			lvi.iSubItem ++;
@@ -476,11 +477,11 @@ BOOL QueryObjectHook(HWND hwndListView){
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
 			lvi.iSubItem ++;
-			sprintf(Buffer, "0x%016llX", CurProcedure);
+			snprintf(Buffer, sizeof(Buffer), "0x%016llX", CurProcedure);
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
 			lvi.iSubItem ++;
-			sprintf(Buffer, procedureNames[index].ObjectName);
+			snprintf(Buffer, sizeof(Buffer), procedureNames[index].ObjectName);
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
 			lvi.iItem ++;
@@ -488,7 +489,7 @@ BOOL QueryObjectHook(HWND hwndListView){
 	}
 
 	//free(pQsin);
-	sprintf(Buffer, "ObjectHook个数: %d ObjectType_Callback个数: %d", ObjectHookCount, (ULONG)(ULONG64)pQoin->numberOfCallbacks);
+	snprintf(Buffer, sizeof(Buffer), "ObjectHook个数: %d ObjectType_Callback个数: %d", ObjectHookCount, (ULONG)(ULONG64)pQoin->numberOfCallbacks);
 	SetWindowText(hInfoTextWnd, Buffer);
 	ShowWindow(hwndListView, SW_SHOW);
 
@@ -569,7 +570,7 @@ LRESULT CALLBACK WndPageObjectHook(HWND hwnd, UINT Message, WPARAM wParam, LPARA
 	switch (Message) {
 		case WM_NOTIFY: {
 			LPNMHDR pNmh = (LPNMHDR)lParam;
-			if (pNmh->idFrom == ID_PAGE_OBJHOOK && pNmh->code == NM_RCLICK) {
+			if (pNmh->idFrom == ID_OBJHOOK_LISTVIEW && pNmh->code == NM_RCLICK) {
 				HMENU hMenu = CreatePopupMenu();
 				AppendMenu(hMenu, MF_STRING, MENU_REFRESH, "刷新");
 				AppendMenu(hMenu, MF_SEPARATOR, 0, "");
@@ -586,7 +587,7 @@ LRESULT CALLBACK WndPageObjectHook(HWND hwnd, UINT Message, WPARAM wParam, LPARA
 			switch (LOWORD(wParam)) {
 				case MENU_REFRESH: {
 					HWND hObjectHookListView = GetWnd(ID_OBJHOOK_LISTVIEW);
-					QuerySSSDTFunctions(hObjectHookListView);
+					QueryObjectHook(hObjectHookListView);
 					break;
 				}
 			}
@@ -687,7 +688,7 @@ LRESULT CALLBACK WndPageProcessProc(HWND hwnd, UINT Message, WPARAM wParam, LPAR
 						CHAR Buffer[MAX_PATH];
 						HANDLE hProcess = OpenProcess(PROCESS_TERMINATE, FALSE, dwPID);
 						if (!TerminateProcess((HANDLE)hProcess, 0)) {
-							sprintf(Buffer, "结束进程失败! 错误码: %d", GetLastError());
+							snprintf(Buffer, sizeof(Buffer), "结束进程失败! 错误码: %d", GetLastError());
 							MessageBox(hwnd, Buffer, "进程", MB_OK | MB_ICONERROR);
 							CloseHandle(hProcess);
 							break;
@@ -713,7 +714,7 @@ LRESULT CALLBACK WndPageProcessProc(HWND hwnd, UINT Message, WPARAM wParam, LPAR
 						DWORD dwReturn = 0;
 						CHAR Buffer[MAX_PATH];
 						if (!DeviceIoControl(hSys, CTL_CODE_TERMINATE_PROCESS, &dwPID, sizeof(ULONG64), NULL, 0, &dwReturn, NULL)) {
-							sprintf(Buffer, "强制结束进程失败! 返回状态: %d", dwReturn);
+							snprintf(Buffer, sizeof(Buffer), "强制结束进程失败! 返回状态: %d", dwReturn);
 							MessageBox(hwnd, Buffer, "进程", MB_OK | MB_ICONERROR);
 							break;
 						}
@@ -732,7 +733,7 @@ LRESULT CALLBACK WndPageProcessProc(HWND hwnd, UINT Message, WPARAM wParam, LPAR
 						DWORD dwReturn = 0;
 						CHAR Buffer[MAX_PATH];
 						if (!DeviceIoControl(hSys, CTL_CODE_PROTECT_PROCESS, &dwPID, sizeof(ULONG64), NULL, 0, &dwReturn, NULL)) {
-							sprintf(Buffer, "锁定进程失败! 返回状态: %d", dwReturn);
+							snprintf(Buffer, sizeof(Buffer), "锁定进程失败! 返回状态: %d", dwReturn);
 							MessageBox(hwnd, Buffer, "进程", MB_OK | MB_ICONERROR);
 							break;
 						}
@@ -750,7 +751,7 @@ LRESULT CALLBACK WndPageProcessProc(HWND hwnd, UINT Message, WPARAM wParam, LPAR
 						DWORD dwReturn;
 						CHAR Buffer[MAX_PATH];
 						if (!DeviceIoControl(hSys, CTL_CODE_SUSPEND_PROCESS, &dwPID, sizeof(ULONG64), NULL, 0, &dwReturn, NULL)) {
-							sprintf(Buffer, "挂起进程失败! 返回状态: %d", dwReturn);
+							snprintf(Buffer, sizeof(Buffer), "挂起进程失败! 返回状态: %d", dwReturn);
 							MessageBox(hwnd, Buffer, "进程", MB_OK | MB_ICONERROR);
 							break;
 						}
@@ -768,7 +769,7 @@ LRESULT CALLBACK WndPageProcessProc(HWND hwnd, UINT Message, WPARAM wParam, LPAR
 						DWORD dwReturn;
 						CHAR Buffer[MAX_PATH];
 						if (!DeviceIoControl(hSys, CTL_CODE_RESUME_PROCESS, &dwPID, sizeof(ULONG64), NULL, 0, &dwReturn, NULL)) {
-							sprintf(Buffer, "恢复进程失败! 返回状态: %d", dwReturn);
+							snprintf(Buffer, sizeof(Buffer), "恢复进程失败! 返回状态: %d", dwReturn);
 							MessageBox(hwnd, Buffer, "进程", MB_OK | MB_ICONERROR);
 							break;
 						}
@@ -824,19 +825,19 @@ BOOL QueryThreads(HWND hwndListView, ULONG64 pid) {
 	USHORT index = 0;
 	lvi.pszText = Buffer;
 	while (index < qTpin->numberOfThreads) {
-		sprintf(Buffer, "%lu", qTpin->infos[index].threadId);
+		snprintf(Buffer, sizeof(Buffer), "%lu", qTpin->infos[index].threadId);
 		lvi.iSubItem = 0;
 		SendMessage(hwndListView, LVM_INSERTITEM, 0, (LPARAM)&lvi);
-		sprintf(Buffer, "0x%016llX", qTpin->infos[index].ThreadEntry);
+		snprintf(Buffer, sizeof(Buffer), "0x%016llX", qTpin->infos[index].ThreadEntry);
 
 		lvi.iSubItem ++;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
-		sprintf(Buffer, "%ld", qTpin->infos[index].basePriority);
+		snprintf(Buffer, sizeof(Buffer), "%ld", qTpin->infos[index].basePriority);
 
 		lvi.iSubItem ++;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
-		//sprintf(Buffer, "%ld", qTpin->infos[index].State);
+		//snprintf(Buffer, sizeof(Buffer), "%ld", qTpin->infos[index].State);
 		lvi.iSubItem ++;
 		if (qTpin->infos[index].State < 10) {
 			lvi.pszText = (LPSTR)threadState[qTpin->infos[index].State];
@@ -889,20 +890,20 @@ BOOL QueryHandles(HWND hwndListView, ULONG64 pid) {
 	lviw.iSubItem = 3;
 	lviw.pszText = WideBuffer;
 	while (index < qHpin->numberOfHandles) {
-		//sprintf(Buffer, "% hu", qHpin->infos[index].HandleValue);
-		sprintf(Buffer, "0x%08X", qHpin->infos[index].HandleValue);
+		//snprintf(Buffer, sizeof(Buffer), "% hu", qHpin->infos[index].HandleValue);
+		snprintf(Buffer, sizeof(Buffer), "0x%08X", qHpin->infos[index].HandleValue);
 		lvi.iSubItem = 0;
 		SendMessage(hwndListView, LVM_INSERTITEM, 0, (LPARAM)&lvi);
 
-		sprintf(Buffer, "0x%016llX", qHpin->infos[index].ObjectAddr);
+		snprintf(Buffer, sizeof(Buffer), "0x%016llX", qHpin->infos[index].ObjectAddr);
 		lvi.iSubItem ++;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 
-		sprintf(Buffer, "0x%08X", qHpin->infos[index].GrantedAccess);
+		snprintf(Buffer, sizeof(Buffer), "0x%08X", qHpin->infos[index].GrantedAccess);
 		lvi.iSubItem ++;
 		SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 		
-		//sprintf(Buffer, "%ld", qTpin->infos[index].State);
+		//snprintf(Buffer, sizeof(Buffer), "%ld", qTpin->infos[index].State);
 		lvi.iSubItem ++;
 		//lvi.pszText = Buffer;
 		/*if (qHpin->infos[index].objectType < 29){
@@ -919,7 +920,7 @@ BOOL QueryHandles(HWND hwndListView, ULONG64 pid) {
 			strcpy(Buffer, "未知类型");
 			SendMessage(hwndListView, LVM_SETITEM, 0, (LPARAM)&lvi);
 		}
-		//sprintf(Buffer, "%ld", qHpin->infos[index].objectType);
+		//snprintf(Buffer, sizeof(Buffer), "%ld", qHpin->infos[index].objectType);
 		
 		index++;
 		lvi.iItem++;
@@ -947,15 +948,15 @@ BOOL CALLBACK WndEnumProc(HWND Currenthwnd, LPARAM lParam) {
 	LPSTR Buffer = (LPSTR)((PEnumWindowData)lParam)->Buffer;
 
 	lvi->iSubItem = 0;
-	sprintf(Buffer, "%d", currentPID);
+	snprintf(Buffer, sizeof(Buffer), "%d", currentPID);
 	SendMessage(hwnd, LVM_INSERTITEM, 0, (LPARAM)lvi);
 
 	lvi->iSubItem ++;
-	sprintf(Buffer, "%u", (ULONG64)Currenthwnd);
+	snprintf(Buffer, sizeof(Buffer), "%u", (ULONG64)Currenthwnd);
 	SendMessage(hwnd, LVM_SETITEM, 0, (LPARAM)lvi);
 
 	lvi->iSubItem ++;
-	sprintf(Buffer, "%d", currentTID);
+	snprintf(Buffer, sizeof(Buffer), "%d", currentTID);
 	SendMessage(hwnd, LVM_SETITEM, 0, (LPARAM)lvi);
 
 	lvi->iSubItem ++;
@@ -967,17 +968,17 @@ BOOL CALLBACK WndEnumProc(HWND Currenthwnd, LPARAM lParam) {
 	SendMessage(hwnd, LVM_SETITEM, 0, (LPARAM)lvi);
 
 	lvi->iSubItem ++;
-	sprintf(Buffer, "0x%08X", GetWindowLong(Currenthwnd, GWL_STYLE));
+	snprintf(Buffer, sizeof(Buffer), "0x%08X", GetWindowLong(Currenthwnd, GWL_STYLE));
 	SendMessage(hwnd, LVM_SETITEM, 0, (LPARAM)lvi);
 
 	lvi->iSubItem ++;
-	sprintf(Buffer, "0x%08X", GetWindowLong(Currenthwnd, GWL_EXSTYLE));
+	snprintf(Buffer, sizeof(Buffer), "0x%08X", GetWindowLong(Currenthwnd, GWL_EXSTYLE));
 	SendMessage(hwnd, LVM_SETITEM, 0, (LPARAM)lvi);
 	
 	lvi->iSubItem ++;
 	RECT rect;
 	GetWindowRect(Currenthwnd, &rect);
-	sprintf(Buffer, "%d x %d", rect.right - rect.left, rect.bottom - rect.top);
+	snprintf(Buffer, sizeof(Buffer), "%d x %d", rect.right - rect.left, rect.bottom - rect.top);
 	SendMessage(hwnd, LVM_SETITEM, 0, (LPARAM)lvi);
 	return TRUE;
 }
@@ -1071,7 +1072,7 @@ LRESULT CALLBACK windowWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 								bOk |= CloseWindow(hwndTarget);
 								bOk |= DestroyWindow(hwndTarget);
 								if (!bOk) {
-									sprintf(Buffer, "关闭失败！错误码: %d", GetLastError());
+									snprintf(Buffer, sizeof(Buffer), "关闭失败！错误码: %d", GetLastError());
 									MessageBox(hwnd, Buffer, "窗口", MB_OK | MB_ICONERROR);
 									break;
 								}
@@ -1083,7 +1084,7 @@ LRESULT CALLBACK windowWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 						case MENU_WNDCTL_HIDE: {
 							if (MessageBox(hwnd, "你真的要隐藏这个窗口吗？", "窗口", MB_YESNO | MB_ICONWARNING) == IDYES) {
 								if (!ShowWindow(hwndTarget, SW_HIDE)) {
-									sprintf(Buffer, "隐藏失败！错误码: %d", GetLastError());
+									snprintf(Buffer, sizeof(Buffer), "隐藏失败！错误码: %d", GetLastError());
 									MessageBox(hwnd, Buffer, "窗口", MB_OK | MB_ICONERROR);
 									break;
 								}
@@ -1095,7 +1096,7 @@ LRESULT CALLBACK windowWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 						case MENU_WNDCTL_SHOW: {
 							if (MessageBox(hwnd, "你真的要显示这个窗口吗？", "窗口", MB_YESNO | MB_ICONWARNING) == IDYES) {
 								if (ShowWindow(hwndTarget, SW_SHOW)) {
-									sprintf(Buffer, "显示失败！错误码: %d", GetLastError());
+									snprintf(Buffer, sizeof(Buffer), "显示失败！错误码: %d", GetLastError());
 									MessageBox(hwnd, Buffer, "窗口", MB_OK | MB_ICONERROR);
 									break;
 								}
@@ -1107,7 +1108,7 @@ LRESULT CALLBACK windowWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 						case MENU_WNDCTL_FREEZE: {
 							if (MessageBox(hwnd, "你真的要冻结这个窗口吗？", "窗口", MB_YESNO | MB_ICONWARNING) == IDYES) {
 								if (!EnableWindow(hwndTarget, FALSE)) {
-									sprintf(Buffer, "冻结失败！错误码: %d", GetLastError());
+									snprintf(Buffer, sizeof(Buffer), "冻结失败！错误码: %d", GetLastError());
 									MessageBox(hwnd, Buffer, "窗口", MB_OK | MB_ICONERROR);
 									break;
 								}
@@ -1119,7 +1120,7 @@ LRESULT CALLBACK windowWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 						case MENU_WNDCTL_ENABLE: {
 							if (MessageBox(hwnd, "你真的要激活这个窗口吗？", "窗口", MB_YESNO | MB_ICONWARNING) == IDYES) {
 								if (!EnableWindow(hwndTarget, TRUE)) {
-									sprintf(Buffer, "激活失败！错误码: %d", GetLastError());
+									snprintf(Buffer, sizeof(Buffer), "激活失败！错误码: %d", GetLastError());
 									MessageBox(hwnd, Buffer, "窗口", MB_OK | MB_ICONERROR);
 									break;
 								}
@@ -1131,7 +1132,7 @@ LRESULT CALLBACK windowWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 						case MENU_WNDCTL_MAXIMIZE: {
 							if (MessageBox(hwnd, "你真的要最大化这个窗口吗？", "窗口", MB_YESNO | MB_ICONWARNING) == IDYES) {
 								if (!ShowWindow(hwndTarget, SW_MAXIMIZE)) {
-									sprintf(Buffer, "最大化失败！错误码: %d", GetLastError());
+									snprintf(Buffer, sizeof(Buffer), "最大化失败！错误码: %d", GetLastError());
 									MessageBox(hwnd, Buffer, "窗口", MB_OK | MB_ICONERROR);
 									break;
 								}
@@ -1143,7 +1144,7 @@ LRESULT CALLBACK windowWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 						case MENU_WNDCTL_MINIMIZE: {
 							if (MessageBox(hwnd, "你真的要最小化这个窗口吗？", "窗口", MB_YESNO | MB_ICONWARNING) == IDYES) {
 								if (!ShowWindow(hwndTarget, SW_MINIMIZE)) {
-									sprintf(Buffer, "最小化失败！错误码: %d", GetLastError());
+									snprintf(Buffer, sizeof(Buffer), "最小化失败！错误码: %d", GetLastError());
 									MessageBox(hwnd, Buffer, "窗口", MB_OK | MB_ICONERROR);
 									break;
 								}
@@ -1155,7 +1156,7 @@ LRESULT CALLBACK windowWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 						case MENU_WNDCTL_SETFORE: {
 							if (MessageBox(hwnd, "你真的要前置这个窗口吗？", "窗口", MB_YESNO | MB_ICONWARNING) == IDYES) {
 								if (!SetForegroundWindow(hwndTarget)) {
-									sprintf(Buffer, "前置失败！错误码: %d", GetLastError());
+									snprintf(Buffer, sizeof(Buffer), "前置失败！错误码: %d", GetLastError());
 									MessageBox(hwnd, Buffer, "窗口", MB_OK | MB_ICONERROR);
 									break;
 								}
@@ -1287,7 +1288,7 @@ LRESULT CALLBACK threadWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 						HANDLE hThread = OpenThread(THREAD_TERMINATE, FALSE, dwTID);
 						CHAR Buffer[MAX_PATH];
 						if (!TerminateThread(hThread, 0)) {
-							sprintf(Buffer, "结束线程失败! 错误码: %d", GetLastError());
+							snprintf(Buffer, sizeof(Buffer), "结束线程失败! 错误码: %d", GetLastError());
 							MessageBox(hwnd, Buffer, "线程", MB_OK | MB_ICONERROR);
 							CloseHandle(hThread);
 							break;
@@ -1312,7 +1313,7 @@ LRESULT CALLBACK threadWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 						DWORD dwReturn;
 						CHAR Buffer[MAX_PATH];
 						if (!DeviceIoControl(hSys, CTL_CODE_TERMINATE_THREAD, &dwTID, sizeof(ULONG64), NULL, 0, &dwReturn, NULL)) {
-							sprintf(Buffer, "强制结束线程失败! 返回状态: %d", dwReturn);
+							snprintf(Buffer, sizeof(Buffer), "强制结束线程失败! 返回状态: %d", dwReturn);
 							MessageBox(hwnd, Buffer, "线程", MB_OK | MB_ICONERROR);
 							break;
 						}
@@ -1331,13 +1332,13 @@ LRESULT CALLBACK threadWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 
 						HANDLE hThread = OpenThread(THREAD_ALL_ACCESS, FALSE, dwTID);
 						if (!hThread) {
-							sprintf(Buffer, "挂起线程失败1! 错误码: %d", GetLastError());
+							snprintf(Buffer, sizeof(Buffer), "挂起线程失败1! 错误码: %d", GetLastError());
 							MessageBox(hwnd, Buffer, "线程", MB_OK | MB_ICONERROR);
 							break;
 						}
 
 						if (!SuspendThread(hThread)) {
-							sprintf(Buffer, "挂起线程失败2! 错误码: %d", GetLastError());
+							snprintf(Buffer, sizeof(Buffer), "挂起线程失败2! 错误码: %d", GetLastError());
 							MessageBox(hwnd, Buffer, "线程", MB_OK | MB_ICONERROR);
 							CloseHandle(hThread);
 							break;
@@ -1358,13 +1359,13 @@ LRESULT CALLBACK threadWndProc(HWND hwnd, UINT Message, WPARAM wParam, LPARAM lP
 
 						HANDLE hThread = OpenThread(THREAD_ALL_ACCESS, FALSE, dwTID);
 						if (!hThread) {
-							sprintf(Buffer, "恢复线程失败1! 错误码: %d", GetLastError());
+							snprintf(Buffer, sizeof(Buffer), "恢复线程失败1! 错误码: %d", GetLastError());
 							MessageBox(hwnd, Buffer, "线程", MB_OK | MB_ICONERROR);
 							break;
 						}
 
 						if (!ResumeThread(hThread)) {
-							sprintf(Buffer, "恢复线程失败2! 错误码: %d", GetLastError());
+							snprintf(Buffer, sizeof(Buffer), "恢复线程失败2! 错误码: %d", GetLastError());
 							CloseHandle(hThread);
 							MessageBox(hwnd, Buffer, "线程", MB_OK | MB_ICONERROR);
 							break;
@@ -1465,7 +1466,7 @@ void ReleaseReg(HKEY hKey) {
 	RegCloseKey(hEnum);
 }
 
-HKEY InitReg(LPWSTR Path) {
+HKEY InitReg(LPSTR Path) {
 	HKEY hKey;
 	DWORD disposition;
 	LONG result = RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\services\\KTJLL", 0, NULL, \
@@ -1475,7 +1476,7 @@ HKEY InitReg(LPWSTR Path) {
 	}
 
 	DWORD dwValue;
-	result |= RegSetValueExW(hKey, L"ImagePath", 0, REG_EXPAND_SZ, (const LPBYTE)Path, (wcslen(Path) + 1) * sizeof(WCHAR));
+	result |= RegSetValueExA(hKey, "ImagePath", 0, REG_EXPAND_SZ, (const LPBYTE)Path, (strnlen(Path, MAX_PATH-1) + 1) * sizeof(CHAR));
 	dwValue = SERVICE_KERNEL_DRIVER;
 	result |= RegSetValueExW(hKey, L"Type", 0, REG_DWORD, (const LPBYTE)&dwValue, sizeof(DWORD));
 	dwValue = SERVICE_DEMAND_START;
@@ -1707,13 +1708,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 	printf("[ INIT ] Adjust privilege done. Use %.0f ms\n", difftime(clock(), eachTime));
 	eachTime = clock();
 
-	WCHAR Path[MAX_PATH], TempPath[MAX_PATH];
+	CHAR Path[MAX_PATH];
+	WCHAR TempPath[MAX_PATH];
 	ZeroMemory(TempPath, sizeof(TempPath));
 	ZeroMemory(Path, sizeof(Path));
 	GetCurrentDirectoryW(MAX_PATH, TempPath);
-	wsprintfW(Path, L"\\??\\%ws\\KTJLL.sys", TempPath);
+	//wsprintfW(Path, L"\\??\\%ws\\KTJLL.sys", TempPath);
+	snprintf(Path, sizeof(Path), "\\??\\%ws\\KTJLL.sys", TempPath);
 
-	HANDLE hFile = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	HANDLE hFile = CreateFileA(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (hFile == INVALID_HANDLE_VALUE) {
 		printf("[ FATAL ] Cannot create file. Error: %d. Use %.0f ms\n", GetLastError(), difftime(clock(), eachTime));
 		//sprintf(errorBuffer, "无法写入文件,请清理目录! 错误码: %d", GetLastError());
@@ -1755,7 +1758,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
 	NtUnloadDriver(&RegPath);
 	status = NtLoadDriver(&RegPath);
-	DeleteFileW(Path);
+	DeleteFileA(Path);
 	ReleaseReg(hKey);
 	if (!NT_SUCCESS(status)) {
 		printf("[ ERROR ] Cannot load driver. Error: %d. Use %.0f ms\n", GetLastError(), difftime(clock(), eachTime));
@@ -1801,11 +1804,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 	PQUERY_DRIVERS_INFORMATION pQinf = (PQUERY_DRIVERS_INFORMATION)malloc(sizeof(QUERY_DRIVERS_INFORMATION));
 	if(DeviceIoControl(hSys, CTL_CODE_QUERY_DRIVER_INFORMATION, NULL, 0, pQinf, sizeof(QUERY_DRIVERS_INFORMATION), &dwReturn, NULL)){
 		for (int i=0;i<pQinf->numberOfDrivers;i++){
-			if(_wcsicmp(pQinf->infos[i].Name, L"pcw.sys") == 0){
+			if(_wcsnicmp(pQinf->infos[i].Name, L"pcw.sys", sizeof(pQinf->infos[i].Name)) == 0){
 				GetOriginDataFromPcwImage(pQinf->infos[i].Base);
 			}
 
-			if (_wcsicmp(pQinf->infos[i].Name, L"FltMgr.sys") == 0){
+			if (_wcsnicmp(pQinf->infos[i].Name, L"FltMgr.sys", sizeof(pQinf->infos[i].Name)) == 0){
 				GetOriginDataFromFltMgrImage(pQinf->infos[i].Base);
 			}
 		}
