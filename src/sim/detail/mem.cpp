@@ -3,51 +3,116 @@
 #include "core/logger.h"
 #include "sim/sim.h"
 
-BOOL CPU::readVirtualHost(ULONG64 addr, UINT size, PVOID Buffer){
-	PIMAGE_NT_HEADERS64 ntHeader = ntHeaders;
-    ULONG64 ImageBase = ntHeader->OptionalHeader.ImageBase;
-    if (addr < ImageBase|| addr > ImageBase + ntHeader->OptionalHeader.SizeOfImage) return FALSE;
-    memcpy(Buffer, ImageBuffer+addr-ImageBase, size);
-	return TRUE;
+#define FLAT_MEMORY_COUNTS	65536
+
+struct memEntry {
+	uint64_t allocated	: 1;
+	uint64_t blockid  	: 21;		// 2^(21+4) = 32 MB
+	uint64_t refindex 	: 16;		// 2^(16+4) =  1 MB
+	uint64_t nextindex	: 10;
+};
+
+struct memBlock {
+    uint64_t low;
+    uint64_t high;
+};
+
+struct virtualSnapshot {
+	memEntry entry[1024];
+};
+
+struct virtualDescriptor {
+	memBlock flatMemory[FLAT_MEMORY_COUNTS];
+	uint64_t usedcount;
+	virtualSnapshot snapshots[16];
+	uint8_t snapshotDepth;
+};
+
+inline BOOL CPU::withinVirtual(ULONG64 addr){
+	return (addr >= fullVirtualStart && addr < fullVirtualSize + fullVirtualStart);
 }
 
-// 查找地址对应的槽
-GlobalSlot* CPU::FindSlot(ULONG64 Addr) {
-    int l = 0, r = used_slots_count - 1;
-    while (l <= r) {
-        int m = l + (r - l) / 2;
-        if (globalSlots[m].addr == Addr) return &globalSlots[m];
-        if (globalSlots[m].addr < Addr) l = m + 1;
-        else r = m - 1;
-    }
-    return NULL;
+// 对block_id哈希获取索引
+static uint32_t hash_block64(uint64_t block_id, uint32_t mask)
+{
+    uint64_t x = block_id;
+    x ^= x >> 30;
+    x *= 0xbf58476d1ce4e5b9ULL;
+    x ^= x >> 27;
+    x *= 0x94d049bb133111ebULL;
+    x ^= x >> 31;
+    return (uint32_t)(x & mask);
 }
 
-// 根据地址分配槽
-GlobalSlot* CPU::InsertSlot(ULONG64 Addr){
-	int usedCount = used_slots_count;
-	GlobalSlot* slots = globalSlots;
-	if (usedCount >= MAX_GLOBAL_SLOTS){
-		Logger::error("sim", "[SIM] Error to allocate new slot at addr 0x%llX", Addr);
-		return NULL;
+// 获取虚拟内存对应的实际内存（只能读）
+LPCBYTE CPU::getVirtualHost(ULONG64 addr){
+    if (!withinVirtual(addr)) return NULL;
+	return ImageBuffer + addr - fullVirtualStart;
+}
+
+LPCBYTE CPU::getVirtualFlatRead(ULONG64 addr){
+	if (!withinVirtual(addr)) return NULL;
+	ULONG64 blockid = (addr - fullVirtualStart) >> 4;
+	ULONG hash = hash_block64(blockid, 0x3FF);
+
+	int depth = virtualMemory->snapshotDepth;
+	for (;;){
+		memEntry *entry = &(virtualMemory->snapshots[depth].entry[hash]);
+		if (!entry->allocated) {
+			if (depth == 0){
+				return getVirtualHost(addr);
+			} else {
+				depth --;
+				continue;
+			}
+		}
+
+		if (entry->blockid != blockid){
+			// todo....
+			return NULL;
+		}
+
+		return (LPCBYTE)&(virtualMemory->flatMemory[entry->refindex]);
 	}
+}
 
-    // 二分找第一个 Addr >= addr 的位置
-    int l = 0, r = usedCount;
-    while (l < r) {
-        int m = l + (r - l) / 2;
-        if (slots[m].addr < Addr) l = m + 1;
-        else r = m;
-    }
+PBYTE CPU::getVirtualFlatWrite(ULONG64 addr){
+	if (!withinVirtual(addr)) return NULL;
+	ULONG64 blockid = (addr - fullVirtualStart) >> 4;
+	ULONG hash = hash_block64(blockid, 0x3FF);
 
-    // 重复
-    if (l < usedCount && slots[l].addr == Addr) return &slots[l];
+	int depth = virtualMemory->snapshotDepth;
+	memBlock *block = &virtualMemory->flatMemory[0];
+	for (;;){
+		memEntry *entry = &(virtualMemory->snapshots[depth].entry[hash]);
+		if (!entry->allocated) {
+			if (virtualMemory->usedcount < FLAT_MEMORY_COUNTS){
+				virtualMemory->usedcount ++;
+				uint64_t curMemIndex = virtualMemory->usedcount;
 
-    // 把 [l, n) 后移一位，空出 a[l]
-    memmove(&slots[l + 1], &slots[l], (usedCount - l) * sizeof(GlobalSlot));
-    slots[l].addr = Addr;
-    used_slots_count ++;
-    return &slots[l];
+				entry->allocated = 1;
+				entry->refindex = curMemIndex;
+				entry->blockid = blockid;
+
+				block = block + curMemIndex;
+				LPCBYTE host = getVirtualHost(addr);
+				if (!host){
+					memset(block, 0, sizeof(memBlock));
+				} else {
+					memcpy(block, host, sizeof(memBlock));
+				}
+
+				return (PBYTE)block;
+			}
+		}
+
+		if (entry->blockid != blockid){
+			// todo....
+			return NULL;
+		}
+
+		return (PBYTE)&(virtualMemory->flatMemory[entry->refindex]);
+	}
 }
 
 BOOL CPU::readVirtualMemory(ULONG64 addr, UINT size, PVOID Buffer) {
@@ -60,33 +125,32 @@ BOOL CPU::readVirtualMemory(ULONG64 addr, UINT size, PVOID Buffer) {
     }
 
 	// 脏数据检测
-	PULONG64 CurBufferPtr = (PULONG64)Buffer;	            // 这个是宿主机内存
-	ULONG64 CurBlockStart = addr;				            // Block上下界的差小于8，对应Region中的实际要求数据
-	while (CurBlockStart < addr + size){
-		ULONG64 CurRegionStart = CurBlockStart & ~(SLOT_SIZE - 1ULL);	    // Region是8字节对齐的，对应内存的实际管理方式
-		ULONG64 NextBlockStart = (CurBlockStart + SLOT_SIZE) & ~(SLOT_SIZE - 1ULL);
-		if (NextBlockStart > addr + size) NextBlockStart = addr + size;
+    ULONG64 end = addr + size;
+    ULONG64 blockStart = addr & ~15;  // 虚拟内存所在memBlock对应的基址
+	PBYTE curBuffer = (PBYTE)Buffer;
+    while (blockStart < end) {
+        ULONG64 blockEnd = blockStart + 16;              // memBlock结束
+        ULONG64 regionStart = (addr > blockStart) ? addr : blockStart;  // 实际内存起点
+        ULONG64 regionEnd = (end < blockEnd) ? end : blockEnd;            // 实际内存终点（不含）
+		ULONG regionStartBlockDelta = regionStart - blockStart;
+		ULONG regionSize = regionEnd - regionStart;
 
-		UINT8 BlockStartOffset = CurBlockStart - CurRegionStart;
-		ULONG64 CurBlockSize = NextBlockStart - CurBlockStart;
-		GlobalSlot *slot = FindSlot(CurRegionStart);
-		if (slot){		// 命中脏数据块
-			memcpy(CurBufferPtr, &slot->data[BlockStartOffset], CurBlockSize);
-		} else {		// 未命中脏数据块
-			if (!readVirtualHost(CurBlockStart, CurBlockSize, CurBufferPtr)){
-				if (WithinCode(CurBlockStart, CurBlockSize)){	// 代码区
-					memcpy(CurBufferPtr, codeBuffer + (CurBlockStart - virtualCodeBase), \
-						CurBlockSize);
-				} else {
-					memset(CurBufferPtr, 0, CurBlockSize);
-                    return FALSE;
-				}
+		LPCBYTE pData = getVirtualFlatRead(blockStart);
+		if (!pData){
+			pData = getVirtualHost(regionStart);
+			if (!pData) {
+				memset(Buffer, 0, size);
+				return FALSE;
+			} else {
+				memcpy(curBuffer, pData, regionSize);
 			}
+		} else {
+			memcpy(curBuffer, pData+regionStartBlockDelta, regionSize);
 		}
 
-		CurBufferPtr = (PULONG64)((ULONG64)CurBufferPtr + CurBlockSize);
-		CurBlockStart = NextBlockStart;
-	}
+        blockStart = blockEnd;     // 移动到下一个对齐块
+		curBuffer += regionSize;
+    }
 
 	return TRUE;
 }
@@ -101,29 +165,35 @@ BOOL CPU::writeVirtualMemory(ULONG64 addr, UINT size, PVOID Buffer) {
     }
 
 	// 脏数据检测
-	PULONG64 CurBufferPtr = (PULONG64)Buffer;	            // 这个是宿主机内存
-	ULONG64 CurBlockStart = addr;				            // Block上下界的差小于8，对应Region中的实际要求数据
-	while (CurBlockStart < addr + size){
-		ULONG64 CurRegionStart = CurBlockStart & ~(SLOT_SIZE - 1ULL);	    // Region是8字节对齐的，对应内存的实际管理方式
-		ULONG64 NextBlockStart = (CurBlockStart + SLOT_SIZE) & ~(SLOT_SIZE - 1ULL);
-		if (NextBlockStart > addr + size) NextBlockStart = addr + size;
+    ULONG64 end = addr + size;
+    ULONG64 blockStart = addr & ~15;  // 虚拟内存所在memBlock对应的基址
+	PBYTE curBuffer = (PBYTE)Buffer;
+    while (blockStart < end) {
+        ULONG64 blockEnd = blockStart + 16;              // memBlock结束
+        ULONG64 regionStart = (addr > blockStart) ? addr : blockStart;  // 实际内存起点
+        ULONG64 regionEnd = (end < blockEnd) ? end : blockEnd;            // 实际内存终点（不含）
+		ULONG regionStartBlockDelta = regionStart - blockStart;
+		ULONG regionSize = regionEnd - regionStart;
 
-		UINT8 BlockStartOffset = CurBlockStart - CurRegionStart;
-		ULONG64 CurBlockSize = NextBlockStart - CurBlockStart;
-		GlobalSlot *slot = FindSlot(CurRegionStart);
-		if (slot){		// 命中脏数据块
-			memcpy(&slot->data[BlockStartOffset], CurBufferPtr, CurBlockSize);
-		} else {		// 未命中脏数据块
-			GlobalSlot *slot = InsertSlot(CurRegionStart);
-            if (!slot) return FALSE;
-			if (!readVirtualHost(CurRegionStart, SLOT_SIZE, &slot->data[0]))
-			    memset(&slot->data[0], 0, SLOT_SIZE);
-			memcpy(&slot->data[BlockStartOffset], CurBufferPtr, CurBlockSize);
+		PBYTE pData = getVirtualFlatWrite(blockStart);
+		if (!pData){
+			return FALSE;
+		} else {
+			memcpy(pData+regionStartBlockDelta, curBuffer, regionSize);
 		}
 
-		CurBufferPtr = (PULONG64)((ULONG64)CurBufferPtr + CurBlockSize);
-		CurBlockStart = NextBlockStart;
-	}
+        blockStart = blockEnd;     // 移动到下一个对齐块
+		curBuffer += regionSize;
+    }
 
     return TRUE;
+}
+
+void CPU::MemAllocate(){
+	virtualMemory = (virtualDescriptor*)malloc(sizeof(virtualDescriptor));
+}
+
+void CPU::MemFree(){
+	free(virtualMemory);
+	virtualMemory = NULL;
 }

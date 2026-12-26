@@ -29,12 +29,15 @@ CPU::CPU(peImage& pe, bool defaultStack){
         memset(stack_mem, 0, STACK_SIZE);
         stack(KERNEL_STACK_BASE, KERNEL_STACK_BASE + STACK_SIZE, stack_mem);
     }
+
+    MemAllocate();
 }
 
 CPU::~CPU(){
     if (bDefaultStack){
         free(host_stack);
     }
+    MemFree();
 }
 
 // ==============================================================================

@@ -33,16 +33,14 @@ typedef struct {
 	ULONG64 addr;
 	CallHookFn fn;
 } CallHook;
-typedef struct {
-	ULONG64 thunkAddr;
-	CallHookFn fn;
-} ThunkHook;
 
 // 每个槽管理对齐的8字节数据 用二分查找
 typedef struct {
     ULONG64 addr;                   // 槽的基地址
     uint8_t  data[SLOT_SIZE];       // 对应数据
 } GlobalSlot;
+
+struct virtualDescriptor;
 
 class CPU {
 public:
@@ -100,6 +98,7 @@ public:
         this->fullVirtualStart = fullVirtualStart;
     }
 
+    inline BOOL withinVirtual(ULONG64 addr);
     BOOL readVirtualMemory(ULONG64 addr, UINT size, PVOID Buffer);
     BOOL writeVirtualMemory(ULONG64 addr, UINT size, PVOID Buffer);
     ULONG64 readRegister(ZydisRegister reg, unsigned bytesCount);
@@ -118,6 +117,27 @@ private:
     
     bool bDefaultStack;
 
+    virtualDescriptor *virtualMemory;
+
+    /**
+     * @brief       通过虚拟地址获取对应的内存块
+     * @param addr  虚拟地址，必须为虚拟内存范围内的值
+     * @return      返回可读的地址，失败返回NULL
+     * @warning     返回地址处不可写，大小为16字节，越界读未定义
+     */
+    LPCBYTE getVirtualFlatRead(ULONG64 addr);
+
+    /**
+     * @brief       通过虚拟地址获取对应的内存块
+     * @param addr  虚拟地址，必须为虚拟内存范围内的值
+     * @return      返回可读可写的地址，失败返回NULL
+     * @warning     返回地址处大小为16字节，越界写未定义
+     */
+    PBYTE getVirtualFlatWrite(ULONG64 addr);
+
+    void MemAllocate();
+    void MemFree();
+
     inline int WithinCode(ULONG64 addr, ULONG64 size){
         return addr >= virtualCodeBase && addr + size < virtualCodeBase + codeSize;
     }
@@ -126,7 +146,7 @@ private:
         return addr >= stack_low && addr + size <= stack_high;
     }
 
-    BOOL readVirtualHost(ULONG64 addr, UINT size, PVOID Buffer);
+    LPCBYTE getVirtualHost(ULONG64 addr);
     GlobalSlot* FindSlot(ULONG64 Addr);
     GlobalSlot* InsertSlot(ULONG64 Addr);
     ULONG64 calcMemAddr(const ZydisDecodedInstruction* instruction, const ZydisDecodedOperand* operands);
@@ -137,6 +157,5 @@ private:
                             const ZydisDecodedOperand* operand, ULONG64 value);
     
     CallHookFn find_call_hook(ULONG64 addr);
-    CallHookFn find_thunk_hook(ULONG64 addr);
 
 };
